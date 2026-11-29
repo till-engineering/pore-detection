@@ -14,8 +14,6 @@ cd E:\Arbeit\Pore_Detection
 # optional, GPU-Wege + U-Net:
 .venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 .venv\Scripts\python -m pip install "segmentation-models-pytorch>=0.5"
-# MicroNet-Gewichte fürs U-Net-Training (kein pip-Paket, ~90 MB in den Torch-Cache):
-.venv\Scripts\python -c "import torch; torch.hub.load_state_dict_from_url('https://huggingface.co/jstuckner/microscopy-resnet50-micronet/resolve/main/resnet50_micronet_weights.pth')"
 ```
 
 ## Übersicht
@@ -25,9 +23,7 @@ cd E:\Arbeit\Pore_Detection
 | Porenerkennung (Kommandozeile) | `main.py` | Config im Hauptordner | `output/<ID>_results/` |
 | Porenerkennung (GUI) | `gui_main.py` | Config im Hauptordner, Pfade im Launcher | wie oben, danach Viewer |
 | Einstellungen von Hand finden | `tools/find_settings.py [bild]` | Config im Hauptordner | beste Parameter im Terminal |
-| Auswertung gegen Masken | `dataset_eval/evaluate.py` | `dataset_eval/eval_config.yaml` | `evaluation.xlsx`, `plots/`, `overlays/` |
-| Parametersuche (eine Einstellung für alle) | `dataset_eval/tune.py` | `eval_config.yaml`, Abschnitt `tune:` | `tune/trials.xlsx`, `best_pipeline.yaml` |
-| U-Net trainieren | `dataset_eval/train_unet.py` | `dataset_eval/train_config.yaml` | `models/<name>/` |
+| Finale Evaluation aller Verfahren gegen Masken | `dataset_eval/final_eval.py` | `dataset_eval/final_eval_config.yaml` | `test/evaluation/<datum>_<zeit>/` |
 | Synthetische Testbilder erzeugen | `syntetic_test/generate.py` | `syntetic_test/synth_config.yaml` | `syntetic_test/output/` |
 | Pipeline auf synthetischen Bildern prüfen | `syntetic_test/evaluate.py` | Config im Hauptordner | Werte im Terminal |
 
@@ -59,8 +55,7 @@ Der Knopf öffnet auch Ergebnisse früherer Läufe.
 
 Jedes Skript zeigt mit `--help` seine Optionen. Häufige:
 
-- `evaluate.py --no-run`: nur neu auswerten, die Pipeline läuft nicht nochmal
-- `evaluate.py`, `tune.py`, `train_unet.py` mit `--config andere.yaml`: andere Einstellungsdatei
+- `final_eval.py --config andere.yaml`: andere Einstellungsdatei
 
 ## Verfahren wechseln
 
@@ -68,30 +63,46 @@ Das Programm nimmt die **eine** `config*.yaml` im Hauptordner. Zum Wechseln die 
 `configs/` zurückschieben und die gewünschte von dort in den Hauptordner ziehen, z. B.
 `configs/config.yaml` (Standard) oder `configs/config_unet.yaml`. Keine oder mehr als eine
 `config*.yaml` im Hauptordner = Fehler mit den gefundenen Namen. Der Launcher zeigt die aktive
-Config im Reiter „Config (<name>)“ und im Log, `main.py` und `evaluate.py` im Terminal.
+Config im Reiter „Config (<name>)“ und im Log, `main.py` im Terminal.
 
 Jede Variante ist eine vollständige Pipeline, in der nur Vorverarbeitung, Detektion und
-Porenschritte geändert sind. Zum Vergleichen `dataset_eval/evaluate.py` laufen lassen.
+Porenschritte geändert sind. Zum Vergleichen die finale Evaluation laufen lassen (unten).
 
-Alternativ ohne Kopieren: Die Blöcke unter `pipeline:` in `dataset_eval/eval_config.yaml` eintragen.
-Sie überschreiben die Config im Hauptordner nur für die Auswertung.
+## U-Net einsetzen
 
-## U-Net: Ablauf
+Das U-Net wird außerhalb dieses Projekts trainiert. Ein Modell ist ein Ordner mit `weights.pt` und
+`model.yaml` (Encoder, Normierung, Patchgröße, Überlappung, Schwelle).
 
-1. **Daten:** Bilder und Masken in zwei Ordnern mit gleichem Dateinamen. Die Masken sind schwarz, die Poren weiß.
-2. **`dataset_eval/train_config.yaml`:** `data.images` und `data.masks` setzen. Wenn die Probe im
-   Dateinamen steht, `split.group_pattern` setzen, z. B. `"^[^_]+"` für `P017_patch_03`.
-   Standard ist ResNet50 mit MicroNet.
-3. **Trainieren:**
-   ```powershell
-   .venv\Scripts\python dataset_eval/train_unet.py
-   ```
-   - Dauer auf der RTX 2060 bei ca. 100 Bildern: etwa 1,5–2 h.
-   - Strg+C bricht ab, das beste Modell bleibt erhalten.
-   - Ergebnis: `models/unet_<datum>_<zeit>/`. Die Schwelle und der Validierungs-Dice stehen in `model.yaml`, die Kurven in `training_curves.png`.
-4. **Einsetzen:** In `config_unet.yaml` den Wert `model_dir: models/<name>` eintragen und die Datei als einzige Config in den Hauptordner legen.
-5. **Prüfen:** `dataset_eval/evaluate.py` laufen lassen. Ehrlich ist das nur auf Bildern, die **nicht** unter `train:` in `models/<name>/split.yaml` stehen, z. B. in einem eigenen Testordner.
+1. Den Modellordner nach `models/<name>/` legen.
+2. In `config_unet.yaml` den Wert `model_dir: models/<name>` eintragen und die Datei als einzige
+   Config in den Hauptordner legen. Für die Evaluation zusätzlich eine Config mit diesem
+   `model_dir` in den Methodenordner (z. B. `configs/hellfeld/`) legen.
 
-**Wichtig:**
-- Das Modell gilt für die Vergrößerung bzw. das Objektiv der Trainingsbilder, denn es wird nicht skaliert.
-- Für ein neues Objektiv mit passenden Bildern neu trainieren.
+**Wichtig:** Das Modell gilt für die Vergrößerung bzw. das Objektiv der Trainingsbilder, denn es wird
+nicht skaliert.
+
+## Finale Evaluation
+
+Bewertet alle Verfahren auf zurückgehaltenen Testbildern mit Masken, um sich für das beste zu
+entscheiden. Alle Entscheidungen dazu: `docs/plan_final_evaluation.md`.
+
+```
+test/
+  images/  intern/  extern/  ...     jeder Unterordner = eine Gruppe
+  masks/   intern/  extern/  ...     gleicher Dateiname (Endung darf abweichen), weiß = Pore
+```
+
+```powershell
+.venv\Scripts\python dataset_eval/final_eval.py
+```
+
+- Verfahren = jede `config*.yaml` im Ordner `methods` der Settings (Standard `configs/hellfeld/`),
+  Spaltenname = Dateiname ohne `config_`.
+- Jedes Verfahren läuft durch die echte Pipeline (mit Kacheln). Immer aus: Probenstufe,
+  `mask_steps`, alle `label_steps` außer `keep_label_steps` (und `pore_properties`). Gezählt wird
+  mit Connectivity 8. Das U-Net läuft ohne Preprocessing.
+- Jeder Lauf schreibt einen neuen Ordner `test/evaluation/<datum>_<zeit>/`:
+  `porosity.xlsx`, `pixel_f1.xlsx`, `recall_precision_size.xlsx` (je ein Sheet pro Gruppe und
+  `merged`, native Excel-Diagramme, Sheet `notes` mit Fehlern und Entferntem) und
+  `area_error/<gruppe>/<verfahren>.png`.
+- Scheitert ein Verfahren an einem Bild, bleibt die Zelle leer; die anderen laufen weiter.

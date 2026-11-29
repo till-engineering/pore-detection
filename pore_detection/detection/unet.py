@@ -1,4 +1,4 @@
-"""U-Net: a trained neural network decides per pixel "pore or not" (dataset_eval/train_unet.py trains it).
+"""U-Net: a trained neural network decides per pixel "pore or not" (trained outside this project).
 
 Input is the colour original (ctx.original), unchanged: the gray working image and with it every
 preprocessing filter of the config are NOT used – the network gets exactly what it got in training

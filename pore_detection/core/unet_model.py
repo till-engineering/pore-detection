@@ -1,7 +1,7 @@
 """U-Net model: the ONE place that turns an image into the network input and a prediction into pores.
 
-Used by the detector detection/unet.py (pipeline run) AND by dataset_eval/train_unet.py (training,
-validation), so both always see exactly the same input:
+Used by the detector detection/unet.py. The model is trained outside this project; its input must be
+exactly the one of the training:
 
     original (H, W, 3) RGB, uint8 / uint16, unchanged (no filter, no scaling)
       -> to_unit():   0..1 (8 bit / 255, 16 bit / 65535)
@@ -25,15 +25,6 @@ import yaml
 
 MODEL_FILE = "model.yaml"
 WEIGHTS_FILE = "weights.pt"
-MULTIPLE_PX = 32            # 5 halvings in the encoder: network input sizes are multiples of 32
-IMAGENET_MEAN = [0.485, 0.456, 0.406]
-IMAGENET_STD = [0.229, 0.224, 0.225]
-# MicroNet weights of NASA (Stuckner et al. 2022): ResNet50 encoder pre-trained on ~110 000 micrographs,
-# input RGB 0..1 normalized with the ImageNet statistics
-MICRONET_URLS = {
-    "resnet50": "https://huggingface.co/jstuckner/microscopy-resnet50-micronet/resolve/main/"
-                "resnet50_micronet_weights.pth",
-}
 INSTALL_HINT = (".venv\\Scripts\\python -m pip install segmentation-models-pytorch "
                 "(PyTorch: see requirements.txt)")
 
@@ -81,23 +72,13 @@ def _libraries():
     return torch, smp
 
 
-def build(recipe: dict, pretrained: str | None = None):
-    """The network of a recipe. pretrained: None (weights follow from weights.pt), imagenet or micronet."""
-    torch, smp = _libraries()
+def build(recipe: dict):
+    """The (empty) network of a recipe; its weights come from weights.pt."""
+    _, smp = _libraries()
     if recipe["architecture"] != "unet":
         raise ValueError(f"unknown architecture {recipe['architecture']!r} (only unet)")
-    encoder = recipe["encoder"]
-    model = smp.Unet(encoder_name=encoder, encoder_weights="imagenet" if pretrained == "imagenet" else None,
-                     in_channels=3, classes=1, activation=None)
-    if pretrained == "micronet":
-        if encoder not in MICRONET_URLS:
-            raise ValueError(f"MicroNet weights only for {', '.join(MICRONET_URLS)}, not {encoder}")
-        state = torch.hub.load_state_dict_from_url(MICRONET_URLS[encoder], map_location="cpu", progress=True)
-        state = {k: v for k, v in state.items() if not k.startswith("fc.")}  # classification head
-        model.encoder.load_state_dict(state)
-    elif pretrained not in (None, "imagenet"):
-        raise ValueError(f"unknown pretrained weights {pretrained!r} (imagenet | micronet)")
-    return model
+    return smp.Unet(encoder_name=recipe["encoder"], encoder_weights=None, in_channels=3, classes=1,
+                    activation=None)
 
 
 def read_recipe(model_dir: Path) -> dict:
@@ -105,19 +86,6 @@ def read_recipe(model_dir: Path) -> dict:
     if not path.is_file():
         raise FileNotFoundError(f"no U-Net model in {model_dir} ({MODEL_FILE} missing)")
     return yaml.safe_load(path.read_text(encoding="utf-8"))
-
-
-def save(model_dir: Path, model, recipe: dict) -> None:
-    torch, _ = _libraries()
-    model_dir = Path(model_dir)
-    model_dir.mkdir(parents=True, exist_ok=True)
-    torch.save(model.state_dict(), model_dir / WEIGHTS_FILE)
-    write_recipe(model_dir, recipe)
-
-
-def write_recipe(model_dir: Path, recipe: dict) -> None:
-    text = yaml.safe_dump(recipe, sort_keys=False, allow_unicode=True)
-    (Path(model_dir) / MODEL_FILE).write_text(text, encoding="utf-8")
 
 
 def load(model_dir: Path, device: str):

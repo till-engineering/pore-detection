@@ -76,8 +76,8 @@ sample:                     # always run on the original image (with input.views
 preprocessing: []           # none: the U-Net takes the colour original exactly as in its training
 
 detection:                  # exactly one method
-  name: unet                # trained U-Net (python dataset_eval/train_unet.py)
-  model_dir: models/unet_2026-10-22_1952   # folder of the trained model (models/<name> from the training)
+  name: unet                # trained U-Net (trained outside this project)
+  model_dir: models/unet_2026-10-22_1952   # folder of the trained model (weights.pt + model.yaml)
   threshold: auto           # auto = threshold of model.yaml (best on the validation images) or 0..1
 
 postprocessing:
