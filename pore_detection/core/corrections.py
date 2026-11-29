@@ -37,13 +37,12 @@ import yaml
 
 from . import geometry, io, plotting, registry, writer
 from .config import Config
-from .manual_frame import frame_from_clicks, outside
+from .manual_frame import FRAME_FILTER, FRAME_REASON, frame_from_clicks, outside
 from .pipeline import (CORE_EXCEL, FRAME_COLUMNS, _bounding_box, _check_scale, _finalize, _merge_results,
                        add_scores, excel_layout, frame_columns, frame_from_columns, write_id_plots)
 from .types import FrameMissing, ImageContext, LabeledPores, SampleFrame
 
 MANUAL = "manual"               # filter name of pores rejected by hand
-FRAME_REASON = "outside the sample frame"       # reason of pores rejected by a frame set by hand
 SEARCH_RADIUS_PX = 3            # a click this close to a pore still hits it
 
 
@@ -486,12 +485,14 @@ def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
 
 def _reject_outside(state: _Labels) -> None:
     """Frame set by hand: only the newest frame counts. Pores an earlier frame rejected come back
-    first (unless restored or changed by hand meanwhile), then every counted pore with a pixel
-    centre outside the rectangle is rejected (filter manual) – drawn ones too, they are kept."""
+    first (unless restored or changed by hand meanwhile) – also those the automatic frame of the run
+    rejected –, then every counted pore with a pixel centre outside the rectangle is rejected
+    (filter manual) – drawn ones too, they are kept."""
     back = [p for p in state.outside if state.rejected.get(p) == (MANUAL, FRAME_REASON)]
-    if back:
+    automatic = [p for p, why in state.rejected.items() if why == (FRAME_FILTER, FRAME_REASON)]
+    if back or automatic:
         flat, ids = geometry.pixels(state.rejected_labels)
-        flat = flat[np.isin(ids, back)]
+        flat = flat[np.isin(ids, back + automatic)]
         state.labels.flat[flat] = state.rejected_labels.flat[flat]
         state.rejected_labels.flat[flat] = 0
         for pore in back:
@@ -499,6 +500,9 @@ def _reject_outside(state: _Labels) -> None:
             state.removed.discard(pore)
             if state.outside[pore]:
                 state.added.add(pore)
+        for pore in automatic:                      # rejected in the automatic state: counted = added
+            state.rejected.pop(pore)
+            state.added.add(pore)
     state.outside = {}
 
     flat, ids = geometry.pixels(state.labels)

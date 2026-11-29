@@ -11,8 +11,11 @@ Variables of the field: xi = x / length, zeta = z / thickness of the sample fram
 bottom edge, 1 = outer / top edge, see sample.frame), both limited to 0..1. The values are used
 as they are (no normalisation, the user's choice; a field in MPa simply gives other numbers).
 
-Zones: outer (o) = zeta >= 0.5, inner (u) = zeta < 0.5; A_Mess, A_Mess,o, A_Mess,u = sample area
-in total / per zone. n_o, n_u = crack origins at the outer / inner surface found in tests (smoothed
+Zones: outer (o) = zeta >= 0.5, inner (u) = zeta < 0.5; A_Mess, A_Mess,o, A_Mess,u = measuring
+area in total / per zone, by measuring_area:
+    frame        the frame rectangle (length x thickness) – independent of how the embedding medium
+                 was found (default)
+    sample_mask  the pixels of the sample mask (roi_mask), also those beyond the rectangle n_o, n_u = crack origins at the outer / inner surface found in tests (smoothed
 to the weights w_o, w_u).
 
 A pore reaching across the zone boundary is split pixel by pixel; each part counts as a pore of
@@ -43,8 +46,10 @@ from ..core.stress import load_field, usable_keys
 from ..core.types import EvaluationResult
 
 PORE_STRESS = ("centroid", "area", "max")
+MEASURING_AREA = ("frame", "sample_mask")
+DEFAULT_MEASURING_AREA = "frame"    # also for results of older runs (config_used.yaml without it)
+BAND_ROWS = 1024            # sample_mask: rows per band when the sample area per zone is counted
 ZONE_BOUNDARY = 0.5         # relative height of the boundary between inner and outer zone
-BAND_ROWS = 1024            # rows per band when the sample area per zone is counted
 MAP_LONG_PX = 768           # stress_field.tif: cells along the longer side of the sample (as the labeler)
 MAP_MIN_PX = 8
 # results of older runs (config_used.yaml without stress_fields_dir) used bending / pulsating, which
@@ -76,6 +81,7 @@ class PoreIndex(Evaluator):
                              "relative to the project folder",
         "stress": "stress field: file name in stress_fields_dir without .yaml",
         "pore_stress": "stress of a pore (part): centroid | area | max",
+        "measuring_area": "A_Mess: frame (rectangle length x thickness) | sample_mask (detected sample pixels)",
         "q_values": "exponents q, e.g. [1, 1.5, 2, 3, 5, 10]",
         "cracks_outer": "n_o: crack origins at the outer surface (tests)",
         "cracks_inner": "n_u: crack origins at the inner surface (tests)",
@@ -83,11 +89,11 @@ class PoreIndex(Evaluator):
         "hardness_inner": "hardness at the inner surface in HBW (empty = not given; not used in the model yet)",
     }
     # stress: read from the folder whenever the launcher builds its form (new files appear without restart)
-    choices = {"stress": _field_choices, "pore_stress": list(PORE_STRESS)}
+    choices = {"stress": _field_choices, "pore_stress": list(PORE_STRESS), "measuring_area": list(MEASURING_AREA)}
     # test data of every single section: entered per image in the launcher (empty = config.yaml)
     image_params = {"cracks_outer", "cracks_inner", "hardness_outer", "hardness_inner"}
     # the folder is fixed per setup: config.yaml only, the launcher offers its files under `stress`
-    config_only = {"stress_fields_dir"}
+    config_only = {"stress_fields_dir", "measuring_area"}
     excel_sheet = "Stress"
     excel_hidden = {"sample_area_outer_px2", "sample_area_inner_px2"}
 
@@ -95,6 +101,10 @@ class PoreIndex(Evaluator):
         super().__init__(**params)
         if self.pore_stress not in PORE_STRESS:
             raise ValueError(f"unknown pore_stress '{self.pore_stress}' (available: {', '.join(PORE_STRESS)})")
+        self.measuring_area = getattr(self, "measuring_area", None) or DEFAULT_MEASURING_AREA
+        if self.measuring_area not in MEASURING_AREA:
+            raise ValueError(f"unknown measuring_area '{self.measuring_area}' "
+                             f"(available: {', '.join(MEASURING_AREA)})")
         self.field = load_field(_fields_dir(getattr(self, "stress_fields_dir", None)), self.stress)
         # HBW or None; optional, so that results of older runs (config_used.yaml without it) can be corrected
         self.hardness_outer = _hardness(getattr(self, "hardness_outer", None), "hardness_outer")
@@ -105,7 +115,8 @@ class PoreIndex(Evaluator):
 
     def evaluate(self, ctx, pores):
         frame = ctx.require_frame()
-        area_outer, area_inner = self._zone_areas(ctx, frame)
+        area_outer, area_inner = (self._frame_areas(frame) if self.measuring_area == "frame"
+                                  else self._mask_areas(ctx, frame))
 
         # every counted pore pixel: its pore, place in the frame and zone
         flat, ids = pores.pixels
@@ -126,6 +137,7 @@ class PoreIndex(Evaluator):
 
         # the inputs first: what the values below were computed with
         per_image = {"stress_field": self.stress, "stress_unit": self.field.unit, "pore_stress": self.pore_stress,
+                     "measuring_area": self.measuring_area,
                      "cracks_outer": self.cracks_outer, "cracks_inner": self.cracks_inner,
                      "hardness_outer_hbw": _nan_if_none(self.hardness_outer),
                      "hardness_inner_hbw": _nan_if_none(self.hardness_inner)}
@@ -139,7 +151,7 @@ class PoreIndex(Evaluator):
             per_image[f"phi_{q_name(q)}"] = float(phi)
             per_image[f"phi_eff_{q_name(q)}"] = float(phi_eff)
         per_image.update({"w_outer": self.w_outer, "w_inner": self.w_inner,
-                          "sample_area_outer_px2": int(area_outer), "sample_area_inner_px2": int(area_inner)})
+                          "sample_area_outer_px2": round(area_outer), "sample_area_inner_px2": round(area_inner)})
 
         # per pore (whole pore, independent of pore_stress): place and stress at the centroid, highest stress
         pore_area = np.maximum(np.bincount(index, minlength=pores.count), 1)
@@ -187,8 +199,15 @@ class PoreIndex(Evaluator):
         return np.ascontiguousarray(self.stress_at(xi[None, :], zeta[:, None]), dtype=np.float32)
 
     @staticmethod
-    def _zone_areas(ctx, frame) -> tuple[int, int]:
-        """Sample pixels in the outer / inner zone, counted in bands (bounded memory)."""
+    def _frame_areas(frame) -> tuple[float, float]:
+        """measuring_area frame: the rectangle (length x thickness) of the outer / inner zone."""
+        area = frame.length_px * frame.thickness_px
+        return area * (1.0 - ZONE_BOUNDARY), area * ZONE_BOUNDARY
+
+    @staticmethod
+    def _mask_areas(ctx, frame) -> tuple[int, int]:
+        """measuring_area sample_mask: sample pixels in the outer / inner zone, counted in bands
+        (bounded memory)."""
         height, width = ctx.roi_mask.shape
         top, left = ctx.info.offset_px
         x = np.arange(left, left + width, dtype=np.float64)[None, :]

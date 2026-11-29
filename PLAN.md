@@ -686,7 +686,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   Ältere `config_used.yaml` ohne `stress_fields_dir` nutzen den Ordner `stress_fields`.
 - **Spannung einer Pore** (`pore_stress`, genau eine Variante, später Auswahl im Launcher):
   `centroid` (g am Schwerpunkt × Fläche), `area` (jedes Pixel mit seinem g), `max` (höchstes g × Fläche).
-- **Zonen:** Grenze bei halber Dicke; A_Mess,o/u = Probenfläche oben/unten. Poren über der Grenze
+- **Zonen:** Grenze bei halber Dicke; A_Mess,o/u nach `measuring_area` (nur in der Config): `frame` (Standard) = Fläche des Rahmenrechtecks (Länge × Dicke) oben/unten, unabhängig von der Erkennung des Einbettmittels; `sample_mask` = Pixel der Probenmaske. Poren mit einem Pixel außerhalb des Rahmenrechtecks zählen nicht – beim automatischen Rahmen verworfen mit Filter `frame`, beim Handrahmen mit `manual` (ein Handrahmen holt die vom automatischen Rahmen verworfenen zuerst zurück). Poren über der Grenze
   werden **pixelweise geteilt**, jeder Teil zählt wie eine eigene Pore.
 - **Config:** `stress_fields_dir`, `stress`, `pore_stress`, `q_values` (1; 1,5; 2; 3; 5; 10), `cracks_outer` (n_o),
   `cracks_inner` (n_u), `hardness_outer` / `hardness_inner` (HBW, leer = nicht angegeben).

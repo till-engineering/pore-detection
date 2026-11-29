@@ -7,7 +7,7 @@ of two terms, both <= 0:
     log10(A g^q / A_Mess) = log10(A / A_Mess) + log10(g^q)
                             area term            stress term
 
-A in px², A_Mess = sample area of the image in px² (pore_index: outer + inner zone), g^q = A g^q / A
+A in px², A_Mess = frame rectangle of the image in px² (pore_index: outer + inner zone), g^q = A g^q / A
 (the effective stress of the pore for the pore_stress of pore_index, also for pores split at the
 zone boundary). Both terms say by how many decades the contribution lies below 1 (the whole sample
 one pore at the surface); the bar is split in the ratio of their sizes:

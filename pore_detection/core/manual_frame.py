@@ -18,6 +18,8 @@ import numpy as np
 from .types import SampleFrame
 
 CLICKS = 5
+FRAME_FILTER = "frame"          # filter name of pores rejected by the automatic frame (pipeline)
+FRAME_REASON = "outside the sample frame"       # reason of pores rejected by a frame (automatic or by hand)
 MIN_SIZE_PX = 2.0               # shorter line, thickness or length: the clicks are not accepted
 
 
@@ -59,3 +61,15 @@ def outside(frame: SampleFrame, y_px, x_px) -> np.ndarray:
     """True for every point (pixel centre, full image px) outside the frame rectangle."""
     x, z = frame.to_sample(y_px, x_px)
     return (x < 0) | (x > frame.length_px) | (z < 0) | (z > frame.thickness_px)
+
+
+def reject_outside(pores, frame: SampleFrame, offset_px: tuple[int, int]):
+    """LabeledPores with every counted pore rejected that has a pixel centre outside the frame
+    rectangle (filter FRAME_FILTER) – as a frame set by hand does. offset_px: (top, left) of the
+    labels in the full image."""
+    if pores.count == 0:
+        return pores
+    flat, ids = pores.pixels
+    y, x = np.divmod(flat, pores.labels.shape[1])
+    hit = np.unique(ids[outside(frame, y + offset_px[0], x + offset_px[1])])
+    return pores.reject(hit, FRAME_FILTER, FRAME_REASON)

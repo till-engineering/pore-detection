@@ -28,6 +28,7 @@ from . import io, plotting, registry, tiling, writer
 from .config import PROJECT_DIR, Config
 from .device import gpu_name, select_device
 from .imaging import to_gray
+from .manual_frame import reject_outside
 from .step import Step
 from .types import EvaluationResult, FrameMissing, ImageContext, ImageInfo, SampleFrame, ScaleResult
 
@@ -319,6 +320,8 @@ def _process_image(config: Config, steps: _Steps, load: Callable[[], tuple[Image
             at("postprocessing.label_steps", step)
             _check_scale(step, ctx)
             pores = step.process(ctx, pores)
+        if frame is not None:                   # as a frame set by hand: pores beyond the rectangle do not count
+            pores = reject_outside(pores, frame, (top, left))
         scores = None
         if score_map is not None:               # mean score of every counted pore, map not kept
             scores = pore_scores(pores.labels, score_map, detector.score_column)
