@@ -121,7 +121,7 @@ def write_pores(folder: Path, original: np.ndarray, labels: np.ndarray, rejected
 
 
 def write_plots(folder: Path, plots: dict[str, bytes]) -> None:
-    """plots/<name>.png of one image (PNG bytes per plot name; a name "all_q/x" = extra plot in a
+    """plots/<name>.png of one image (PNG bytes per plot name; a name "<subfolder>/x" = extra plot in a
     subfolder); old plot images are replaced, empty plot folders are removed."""
     plots_dir = folder / PLOTS_DIR
     if plots_dir.is_dir():
@@ -139,14 +139,14 @@ def write_plots(folder: Path, plots: dict[str, bytes]) -> None:
             plots_dir.rmdir()
 
 
-def write_corrections(folder: Path, image: str, corrections: list[dict], added: list[int], removed: list[int],
-                      drawn: list[int]) -> None:
-    """corrections.json of one image; removed when there are no corrections (any more)."""
+def write_corrections(folder: Path, image: str, corrections: list[dict], state: dict) -> None:
+    """corrections.json of one image; removed when there are no corrections (any more). state: the
+    rest of the file (added, removed, drawn and what the correction session needs, see output_format.md)."""
     path = folder / CORRECTIONS_JSON
     if not corrections:
         path.unlink(missing_ok=True)
         return
-    data = {"image": image, "corrections": corrections, "added": added, "removed": removed, "drawn": drawn}
+    data = {"image": image, "corrections": corrections, **state}
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

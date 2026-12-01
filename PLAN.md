@@ -133,7 +133,7 @@ Pore_Detection/
 │   │   └── frame_picture.py # Probe mit KOS, Rahmen, Länge und Dicke bemaßt (frame_picture.jpg)
 │   │
 │   └── plots/               # 6. Plots als Bilder (beliebig viele aktiv, 7.7)
-│       └── phi_over_q.py, pores_over_height.py, pore_sizes.py
+│       └── pores_over_height.py, pore_sizes.py
 │
 ├── gui/                     # PySide6
 │   ├── __init__.py
@@ -468,8 +468,8 @@ anzupassen**.
    zeigt das Original in voller Auflösung mit Umgebung (Regler „Umfeld“), die Pore nur als
    **feine Umrisslinie** (keine Füllung); darunter die Werte der Pore.
 7. Kennzahlen: feste Auswahl, **fest im Code** des Viewers (`key_figures`): `porosity_percent`,
-   `pore_count`, Porenindex `phi_q` für das q aus `gui.key_figure_q` (Standard 2; hat der Lauf kein
-   `phi_q` für dieses q, z. B. ohne `pore_index` oder ohne Rahmen: `pore_area_px2`), Probenfläche
+   `pore_count`, Porenindex `pi` (hat der Lauf keinen, z. B. ohne `pore_index` oder ohne Rahmen:
+   `pore_area_px2`), Probenfläche
    (`sample_area_px2`, mit Maßstab in mm²). Geändert 2026-11-22.
 8. Die ganze Seite ist **vertikal scrollbar** (wie V2): oben Bild/Lupe/Kennzahlen/Masken, darunter
    die Plots und die Porenliste (rechts). Der Bereich unter dem Bild ist ein **Raster mit zwei
@@ -670,10 +670,16 @@ die Spannung – darum Teil der Probenanalyse, nutzbar für alle späteren Schri
 
 Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Proben-KOS).
 
-- **Formeln** (Folie „Porenkonzept“): Φ_q = Σ A_i g_i^q / A_Mess;
-  Φ_eff,q = w_o Σ_(i∈o) A_i g_i^q / A_Mess,o + w_u Σ_(i∈u) A_i g_i^q / A_Mess,u;
-  w_o = (n_o+1)/(n_o+n_u+2), w_u = (n_u+1)/(n_o+n_u+2).
-- **Spannung g = Spannungsfeld σ(ξ, ζ)** (umgesetzt 2026-11-05, ersetzt die fest eingebauten
+- **Formeln** (Folie „Porenkonzept“, Weibull-Modell seit 2026-12-01): Π_n,m = Σ A_i g_i / A_Mess;
+  Π_eff = w_o Σ_(i∈o) A_i g_i / A_Mess,o + w_u Σ_(i∈u) A_i g_i / A_Mess,u;
+  w_o = (n_o+1)/(n_o+n_u+2), w_u = (n_u+1)/(n_o+n_u+2);
+  g_i = (1 − exp[−(σ_rel,i / m)^n]) / (1 − exp[−(1/m)^n]) (g = 0 bei σ_rel = 0, g = 1 bei σ_rel = 1).
+  n und m werden außerhalb des Programms gefittet und in der Config vorgegeben (ein Paar, Pflicht).
+  **Ersetzt das alte Modell Φ_q = Σ A_i g_i^q / A_Mess** (mehrere q, Plot `phi_over_q`): hat sich als
+  nicht zuverlässig genug gezeigt; ältere Läufe werden nicht mehr gelesen (Korrekturen im Viewer
+  brauchen n und m in ihrer `config_used.yaml`). Für großes m geht g gegen σ_rel^n, also das alte
+  Modell mit q = n.
+- **Spannung σ_rel = Spannungsfeld σ(ξ, ζ)** (umgesetzt 2026-11-05, ersetzt die fest eingebauten
   Lastfälle): ξ = x / Länge, ζ = z / Dicke im Proben-KOS (0 innen, 1 außen), beide auf 0..1 begrenzt.
   Ein Feld = eine YAML-Datei im Ordner `stress_fields_dir` (relativ zum Projektordner), **gleiches
   Format wie im Fatigue_crack_labeler** (`formula` als NumPy-Ausdruck oder `grid` mit bilinearer
@@ -682,20 +688,21 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   Auswahl der lesbaren Dateien des Ordners (neu eingelesen bei jeder Aktualisierung des Formulars).
   Mitgeliefert: `stress_fields/bending.yaml` (|2ζ − 1|) und `pulsating.yaml` (ζ) – gleiche Werte wie
   die früheren Lastfälle (geprüft: Differenz 0). **Keine Normierung**: die Werte des Feldes gehen
-  unverändert ein (Sache des Nutzers, ggf. q anpassen); Felder sind Beträge.
+  unverändert in g ein; das Feld muss relativ sein (0..1), wie die mitgelieferten.
   Ältere `config_used.yaml` ohne `stress_fields_dir` nutzen den Ordner `stress_fields`.
 - **Spannung einer Pore** (`pore_stress`, genau eine Variante, später Auswahl im Launcher):
-  `centroid` (g am Schwerpunkt × Fläche), `area` (jedes Pixel mit seinem g), `max` (höchstes g × Fläche).
-- **Zonen:** Grenze bei halber Dicke; A_Mess,o/u nach `measuring_area` (nur in der Config): `frame` (Standard) = Fläche des Rahmenrechtecks (Länge × Dicke) oben/unten, unabhängig von der Erkennung des Einbettmittels; `sample_mask` = Pixel der Probenmaske. Poren mit einem Pixel außerhalb des Rahmenrechtecks zählen nicht – beim automatischen Rahmen verworfen mit Filter `frame`, beim Handrahmen mit `manual` (ein Handrahmen holt die vom automatischen Rahmen verworfenen zuerst zurück). Poren über der Grenze
+  `centroid` (g am Schwerpunkt × Fläche), `area` (jedes Pixel mit seinem g), `max` (g der höchsten
+  Spannung × Fläche).
+- **Zonen:** Grenze bei halber Dicke; A_Mess,o/u nach `measuring_area` (nur in der Config): `frame` (Standard) = Fläche des Rahmenrechtecks (Länge × Dicke) oben/unten, unabhängig von der Erkennung des Einbettmittels; `sample_mask` = Pixel der Probenmaske. Poren mit einem Pixel außerhalb des Rahmenrechtecks zählen nicht – verworfen mit Filter `frame`, beim automatischen Rahmen wie beim Handrahmen (ein Handrahmen holt die vom automatischen Rahmen verworfenen zuerst zurück). Poren über der Grenze
   werden **pixelweise geteilt**, jeder Teil zählt wie eine eigene Pore.
-- **Config:** `stress_fields_dir`, `stress`, `pore_stress`, `q_values` (1; 1,5; 2; 3; 5; 10), `cracks_outer` (n_o),
+- **Config:** `stress_fields_dir`, `stress`, `pore_stress`, `n`, `m` (Weibull, aus dem Fit), `cracks_outer` (n_o),
   `cracks_inner` (n_u), `hardness_outer` / `hardness_inner` (HBW, leer = nicht angegeben).
-- **Ausgabe pro Bild:** `stress_field` (Schlüssel), `stress_unit`, `phi_q…`, `phi_eff_q…` je q
-  (z. B. `phi_q1_5`), `w_outer`, `w_inner`, `sample_area_outer_px2`, `sample_area_inner_px2`;
+- **Ausgabe pro Bild:** `stress_field` (Schlüssel), `stress_unit`, `weibull_n`, `weibull_m`, `pi`,
+  `pi_eff`, `w_outer`, `w_inner`, `sample_area_outer_px2`, `sample_area_inner_px2`;
   Bild `stress_field.tif` (float32, das Feld über dem Probenrechteck, Zeile 0 = Außenkante, Raster
   768 Zellen entlang der längeren Seite wie im Labeler). **Pro Pore:** `xi`, `zeta` und `stress_centroid`
-  (Schwerpunkt der ganzen Pore), `stress_max`, sowie ihr Beitrag A g^q je q
-  (`weighted_area_q…_px2`, mit der gewählten Variante; Summe über die Poren / A_Mess = Φ_q).
+  (Schwerpunkt der ganzen Pore), `stress_max` (beide σ_rel), sowie ihr Beitrag A g
+  (`weighted_area_px2`, mit der gewählten Variante; Summe über die Poren / A_Mess = Π).
 - **Nur pro Bild** – noch keine Zusammenfassung über die ID (Auswahl mehrerer Schliffe später).
 - Geprüft gegen eine unabhängige Rechnung über das volle Pixelraster: alle drei Varianten gleich
   bis auf Rundung (10⁻¹⁵).
@@ -704,14 +711,15 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   in der Infoleiste – wie im Labeler.
 - Offen: Werte über die ID, Härte außen/innen.
 - **Härte außen/innen** (Folie, 2026-10-18): nur Eingabe (Launcher, config.yaml) und Ausgabe, noch
-  ohne Wirkung auf Φ. Offen, ob g = σ/σ_max oder Auslastung σ/σ_W (σ_W aus der Härte) gemeint ist.
-  g ist nur in `PoreIndex.stress_at` definiert; dort ist die Härte für Modelländerungen greifbar.
+  ohne Wirkung auf Π. Offen, ob σ_rel = σ/σ_max oder Auslastung σ/σ_W (σ_W aus der Härte) gemeint ist.
+  σ_rel ist nur in `PoreIndex.stress_at` definiert, g nur in `PoreIndex.weight`; dort ist die Härte für
+  Modelländerungen greifbar.
 
 ### 7.9 Ergebnis-Excel nach Themen (beschlossen und umgesetzt 2026-10-18)
 
 - **Eine** Datei `<ID>_results.xlsx`, Blätter nach Thema: **Pores** (Porenanzahl, Flächen,
   Porosität, Probendicke/-länge, manuelle Korrekturen), **Stress** (Eingaben Lastfall/Variante/n_o/n_u,
-  Φ_q, Φ_eff,q, w_o, w_u), **Detection** (µm/px, gelesener Maßstab, Drehwinkel, Keilwinkel),
+  n, m, Π, Π_eff, w_o, w_u), **Detection** (µm/px, gelesener Maßstab, Drehwinkel, Keilwinkel),
   **ID**, **Errors**. Jedes Blatt beginnt mit der Bildspalte.
 - **JSON bleibt vollständig** (Programm, Viewer, Korrekturen). Nur in JSON: Pfad, Pixelpositionen
   von Maßstab/Kasten, KOS-Ursprung, Zonenflächen.
@@ -723,7 +731,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
 
 ### 7.8 Launcher: Reiter „Evaluations“ (beschlossen und umgesetzt 2026-10-18)
 
-- Eingaben der Auswertungsmodule (z. B. `pore_index`: n_o, n_u, `pore_stress`, q-Werte) im
+- Eingaben der Auswertungsmodule (z. B. `pore_index`: n_o, n_u, `pore_stress`, n, m) im
   Launcher, Reiter „Evaluations“ (`gui/launcher/evaluations.py`).
 - **Generisch:** aus den Auswertungsmodulen in `config.yaml` gebaut – Zahl → Zahlenfeld, Liste von
   Zahlen → Textfeld „1, 1.5, 2“, ja/nein → Checkbox, Text mit `choices` des Moduls → Auswahl.
@@ -760,7 +768,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   neuen Bilder sofort, die Dateien werden im Hintergrund ersetzt).
 - matplotlib (`requirements.txt`) wird nur geladen, wenn Plots konfiguriert sind; fehlt es, bricht
   der Lauf mit klarer Meldung ab.
-- **Erste Plots:** `phi_over_q` (Φ_q und Φ_eff,q über q, Porosität als Linie), `pores_over_height`
+- **Erste Plots:** `phi_over_q` (Φ_q über q; 2026-12-01 mit dem q-Modell entfernt), `pores_over_height`
   (Spannung am Porenschwerpunkt über der Höhe ζ, Punktgröße = Fläche), `pore_sizes`
   (Histogramm der Äquivalentdurchmesser, µm mit Maßstab), `pore_areas` (Größenverteilung der
   Porenfläche wie in V2: log-Klassen nach Freedman-Diaconis, Dichtekurve, D50/D90/Mittel; seit
@@ -779,16 +787,15 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   pores)` (alle Bilder; Porentabelle mit Spalte `image`), gespeichert in `<ID>_results/plots/`. Gezeichnet
   am Ende eines vollständigen Laufs und nach jeder Korrektur (wie die ID-Werte). Häufigkeitsplots
   (`pore_areas`, `pore_sizes`): **nur Dichtekurven, eine pro Bild, auf denselben Klassen** (aus allen
-  Poren der ID). `phi_over_q`: eine Farbe pro Bild (Φ_q durchgezogen, Φ_eff,q gestrichelt);
-  `pores_over_height`: alle Poren, Farbe nach Bild. Klassen und Dichte zentral in `core/plotting.py`.
+  Poren der ID). `pores_over_height`: alle Poren, Farbe nach Bild. Klassen und Dichte zentral in `core/plotting.py`.
 - **Dichtekurven** (2026-10-18): echte Dichte pro Dekade (Kerndichte auf dem Logarithmus), Fläche unter
   der Kurve = Porenanzahl (Ansicht Anzahl: „Poren pro Dekade“) bzw. 100 % (normalized: „% der Poren
   pro Dekade“); Werte > 100 % sind möglich, wenn die Poren enger als eine Dekade liegen. Im Histogramm
   auf einer **zweiten y-Achse rechts** (andere Einheit als die Balken).
-- **`critical_pores`** (2026-10-18): Pareto der maßgebenden Poren – Balken = Beitrag A g^q der Top-Poren
+- **`critical_pores`** (2026-10-18): Pareto der maßgebenden Poren – Balken = Beitrag A g der Top-Poren
   (pro Bild nur zur Darstellung neu durchnummeriert: 1 = größter Beitrag bis `top`, auf Achse und Probenbild
   gleich; `pore_id` bleibt unverändert, über die ganze ID weiter Bild/Pore; Farbe = Zone außen/innen), Summenkurve auf zweiter Achse; Parameter
-  `q` (einer der q_values) und `top`. Über die ID: Poren aller Schliffe, beschriftet Bild/Pore.
+  `top` (bis 2026-12-01 auch `q` und `all_q`). Über die ID: Poren aller Schliffe, beschriftet Bild/Pore.
   Rechts daneben die **Probe** (gerade ausgerichtet über das KOS, Außenseite oben, auf die Probe
   zugeschnitten mit schmalem Rand Einbettmittel), die Top-Poren eingekreist und mit ihrer Nummer
   beschriftet (Top 5 größer). Dafür neu: `Plot.needs_picture` → `core` liefert das Probenbild
@@ -837,11 +844,18 @@ Spannungsfelds sind dasselbe (ξ, ζ = 0 … 1).
   (`stress_field.tif`, `frame_picture.jpg`; nicht mehr gelieferte werden gelöscht), Plots. Die
   Poren-Korrekturen bleiben unverändert.
 - **Poren außerhalb werden verworfen** (beschlossen 2026-11-15): Jede gezählte Pore mit mindestens einem
-  Pixel (Pixelmitte) außerhalb des KOS-Rechtecks, auch nur angeschnittene, wird verworfen: Filter `manual`,
-  Grund „outside the sample frame“, zählt in `removed`. Von Hand gezeichnete Poren ebenso (sie bleiben
-  erhalten). Nur der neueste Rahmen zählt: Poren, die ein früherer Rahmen verworfen hat, kommen zuerst
-  zurück (in ihren Zustand davor), dann wird nach dem neuen Rahmen verworfen. Mit „+“ lässt sich eine
-  einzelne Pore zurückholen. Gilt nur für den Rahmen von Hand, nicht für das automatische KOS.
+  Pixel (Pixelmitte) außerhalb des KOS-Rechtecks, auch nur angeschnittene, wird verworfen. Von Hand
+  gezeichnete Poren ebenso (sie bleiben erhalten). Nur der neueste Rahmen zählt: Poren, die ein früherer
+  Rahmen verworfen hat, kommen zuerst zurück (in ihren Zustand davor), dann wird nach dem neuen Rahmen
+  verworfen. Mit „+“ lässt sich eine einzelne Pore zurückholen. Gilt nur für den Rahmen von Hand, nicht
+  für das automatische KOS.
+- **Rahmen markiert nichts als „von Hand“** (geändert 2026-12-01, ersetzt Filter `manual`/`removed`):
+  Vom Rahmen verworfene Poren bekommen Filter `frame`, Grund „outside the sample frame“ (wie beim
+  automatischen Rahmen); Poren, die ein größerer Rahmen zurückholt, erscheinen als normale Poren.
+  Klicks vor dem Rahmen verlieren außerhalb gegen ihn, Klicks danach gewinnen.
+  `added` / `removed` werden nicht mitgeführt, sondern gegen den Stand „Lauf + neuester Rahmen“
+  verglichen (`core/corrections.py`, `_baseline` / `_marks`). Eine Pore, die man zurückholt und wieder
+  verwirft, ist wieder wie im Lauf (eigener Filter und Grund).
 - **`edge_lines` lässt ein Bild nie mehr fehlschlagen:** Bei jedem Kantenproblem gibt es eine Warnung und
   kein KOS. Das Bild läuft durch, Module, die das KOS brauchen (Porenindex), werden übersprungen. Im
   Viewer setzt man dann das KOS von Hand.

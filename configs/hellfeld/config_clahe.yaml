@@ -112,7 +112,8 @@ evaluation:                 # any number of independent modules
                             # (stress_fields/: bending = |2 zeta - 1|, pulsating = zeta)
     pore_stress: area       # stress of a pore: centroid | area (every pixel its own) | max
     measuring_area: frame   # A_Mess: frame (rectangle length x thickness) | sample_mask (detected sample)
-    q_values: [1, 1.5, 2, 3, 5, 10]
+    n: 2                    # Weibull exponent n of g – start value, replace with the fit
+    m: 1                    # Weibull scale m of g (relative stress) – start value, replace with the fit
     cracks_outer: 0         # n_o: crack origins at the outer surface (tests); these four: defaults,
                             # entered per image in the launcher (tab Evaluations)
     cracks_inner: 0         # n_u: crack origins at the inner surface (tests)
@@ -124,16 +125,11 @@ evaluation:                 # any number of independent modules
 plots:                      # any number; PNG per image in <image folder>/plots/, shown by the viewer in this order
   - name: pore_areas        # histogram of the pore areas (log classes, density, D50 / D90 / mean), as in V2;
                             # second view "normalized" (share in %), switch in the viewer
-  - name: phi_over_q        # pore index phi_q / phi_eff_q over q (needs pore_index)
   - name: pores_over_height # stress at each pore over its relative height (needs pore_index)
-  - name: critical_pores    # Pareto: pores sorted by their contribution A g^q to phi_q (needs pore_index)
-    q: 10                   # one of the q_values of pore_index
+  - name: critical_pores    # Pareto: pores sorted by their contribution A g to pi (needs pore_index)
     top: 20                 # pores shown as bars
-    all_q: true             # also save it for every q of pore_index in plots/all_q/ (not shown)
   - name: critical_pores_split  # same Pareto, each bar split in log space: area | stress, zone = frame
-    q: 10                   # one of the q_values of pore_index
     top: 20                 # pores shown as bars
-    all_q: true             # also save it for every q of pore_index in plots/all_q/ (not shown)
   - name: pore_sizes        # histogram of the equivalent pore diameters
 
 output:
@@ -149,4 +145,3 @@ gui:
   theme: system            # system | light | dark
   check_patch_px: 1000      # check window: edge of the patch / tile in image px
   check_tile_overlap: 0.1   # check window, mode tiles: overlap, share of the tile edge
-  key_figure_q: 2           # viewer, key figures: q of the pore index phi_q (pore area if the run has none)

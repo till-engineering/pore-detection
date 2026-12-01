@@ -167,5 +167,5 @@ class Plot(Step):
 
     # optional: further copies of this plot that are only saved, not shown in the viewer
     # def extra_plots(self, pores: pd.DataFrame) -> dict[str, "Plot"]
-    #     key = file stem below plots/ with a subfolder (e.g. "all_q/critical_pores_q5"), value = plot
+    #     key = file stem below plots/ with a subfolder (e.g. "variants/my_plot_a"), value = plot
     #     instance with other parameters; drawn for the image and (with plot_id) over the ID

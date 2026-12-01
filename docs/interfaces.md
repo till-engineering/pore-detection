@@ -253,7 +253,7 @@ class Plot(Step):
     def plot(self, ax, image: dict, pores: DataFrame) -> None: ...   # draw into a matplotlib Axes
     # optional: the same plot over the whole ID -> <ID>_results/plots/ (end of a complete run, after corrections)
     def plot_id(self, ax, images: DataFrame, pores: DataFrame) -> None: ...   # pores: all images + column image
-    # optional: further copies, only saved -> plots/<key>.png, key with a subfolder (e.g. "all_q/critical_pores_q5")
+    # optional: further copies, only saved -> plots/<key>.png, key with a subfolder (e.g. "variants/my_plot_a")
     def extra_plots(self, pores: DataFrame) -> dict[str, Plot]: ...
 ```
 

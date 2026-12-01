@@ -160,16 +160,30 @@ Excel file and `id_values.json`. A new run starts again from the automatic resul
 {"image": "<ID>_<image>",
  "corrections": [{"action": "remove", "x": 3715.0, "y": 1829.0},
                  {"action": "draw", "x": 3715.5, "y": 1829.5, "points": [[3662.0, 1804.0], …]}],
- "added": [7, 369], "removed": [6], "drawn": [369]}
+ "added": [7, 369], "removed": [6], "drawn": [369],
+ "automatic": [[12, "min_size", "area 3 px² < 5 px²"]], "hand": [[7, null, null, 0], [6, "manual", "removed by hand", 1]],
+ "frame_step": null, "outside": [], "step": 2, "top_id": 369}
 ```
 
 `action`: `restore` (count a rejected pore), `remove` (reject a counted pore / delete a drawn one),
 `draw` (outline becomes a pore), `area` (counted pores completely inside are rejected),
 `frame` (sample frame set by hand from five clicks `points`, PLAN.md 7.11; `x`, `y` = its origin;
-the `frame_*` columns of `images.json` hold the new frame, `frame_wedge_deg` empty; every counted pore
-with a pixel outside the rectangle is rejected with filter `manual`, reason `outside the sample frame`,
-and listed in `removed`; only the newest frame counts),
+the `frame_*` columns of `images.json` hold the new frame, `frame_wedge_deg` empty; only the newest
+frame counts: every pore with a pixel outside the rectangle is rejected with filter `frame`, reason
+`outside the sample frame`, as by the automatic frame, and a pore inside that only a frame had
+rejected is counted again; neither is listed in `added` / `removed`. Clicks made before the frame
+lose against it outside the rectangle, clicks made after it win),
 `scale` (scale set by hand, `{"action": "scale", "um_per_px": 0.5}`, no `x` / `y`; replaces
 `pixel_size_um` for the evaluation, `scale_by_hand` becomes `true`; detection and filters are not
 computed again; only the newest scale counts).
-`added`: pore ids counted by hand, `removed`: rejected by hand, `drawn`: drawn by hand.
+`added`: pore ids counted by hand (restored or drawn), `removed`: rejected by hand (click or area),
+`drawn`: drawn by hand. Both are compared against the result of the run with the newest frame: a pore
+restored and removed again is as in the run (its own filter and reason), not `removed`.
+For the correction session only: `automatic` the pores the run rejected (id, filter, reason; all others
+were counted), `hand` the status set by a click (id, filter and reason or `null` = counted, step),
+`frame_step` the step of the frame set by hand (`null` = the frame of the run), `outside` the pores
+with a pixel outside it, `step` the number of the next action, `top_id` the highest id ever given
+to a drawn pore (an id is never given twice, so a drawn pore never gets the detector score of a
+swallowed one). `corrections` also keeps the
+corrections of earlier viewer sessions (they cannot be undone any more). Older files have only
+`added` / `removed` / `drawn`; they are taken over as far as possible.

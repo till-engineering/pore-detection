@@ -30,7 +30,6 @@ from .plot_view import PlotView
 from .scale_check import ScaleCheck, scale_crop_box
 
 # key figures shown as tiles: (column of images.json, label, unit) – fixed on purpose (PLAN.md 7.2)
-KEY_FIGURE_Q = 2                # q of the pore index tile when config.gui has no key_figure_q
 RIGHT_COLUMN_PX = 330
 LOUPE_COLUMN_PX = 300
 PLOT_HEIGHT_PX = 300
@@ -78,14 +77,14 @@ def column_label(column: str) -> tuple[str, str]:
     return column.replace("_", " ").capitalize(), ""
 
 
-def key_figures(row: dict, q: float) -> list[tuple[str, str]]:
-    """The four tiles (label, text) of one image: porosity, pores, pore index phi_q (fallback: pore
-    area if the run has no phi for this q), sample area (mm² with a scale, else px²)."""
+def key_figures(row: dict) -> list[tuple[str, str]]:
+    """The four tiles (label, text) of one image: porosity, pores, pore index pi (fallback: pore
+    area if the run has no pi), sample area (mm² with a scale, else px²)."""
     def number(key):
         value = row.get(key)
         return None if value is None or (isinstance(value, float) and value != value) else value
-    phi = number("phi_q" + f"{q:g}".replace(".", "_"))         # column name as pore_index.q_name
-    third = ((f"Pore index φ q={q:g}", format_number(phi)) if phi is not None
+    pore_index = number("pi")
+    third = (("Pore index Π", format_number(pore_index)) if pore_index is not None
              else ("Pore area", format_number(number("pore_area_px2"), "px²")))
     um, sample = number("pixel_size_um"), number("sample_area_px2")
     area = (format_number(sample * um * um * 1e-6, "mm²") if um is not None and sample is not None
@@ -97,7 +96,7 @@ def key_figures(row: dict, q: float) -> list[tuple[str, str]]:
 def hidden_in_strip(column: str) -> bool:
     """Columns of pores.json left out of the value strip of the selected pore (still in pores.json,
     the Excel and the pore list): stress at the centroid (stress_max is shown) and the contributions
-    A g^q of pore_index (weighted_area_q…)."""
+    A g of pore_index (weighted_area_px2)."""
     return column == "stress_centroid" or column.startswith("weighted_area_")
 
 
@@ -197,7 +196,6 @@ class ViewerWindow(QMainWindow):
         self.hints = QApplication.styleHints()
         self.scheme_before = self.hints.colorScheme()
         self.gui_settings = gui_settings        # also check_patch_px / check_tile_overlap (check window)
-        self.key_q = float(gui_settings.get("key_figure_q", KEY_FIGURE_Q))     # q of the pore index tile
         theme = gui_settings.get("theme", "system")
         self.dark = theme == "dark" or (theme == "system" and self.scheme_before == Qt.ColorScheme.Dark)
 
@@ -482,7 +480,7 @@ class ViewerWindow(QMainWindow):
         tiles_grid.setContentsMargins(0, 0, 0, 0)
         tiles_grid.setSpacing(1)
         self.tile_values, self.tile_labels = [], []
-        for i, (label, _text) in enumerate(key_figures({}, self.key_q)):
+        for i, (label, _text) in enumerate(key_figures({})):
             tile = QFrame(objectName="tile")
             tile.setProperty("corner", {2: "bottomLeft", 3: "bottomRight"}.get(i, ""))  # rounded like the card
             tile_layout = QVBoxLayout(tile)
@@ -954,7 +952,7 @@ class ViewerWindow(QMainWindow):
             self.info_label.setText("nothing hit – click closer to a pore" if self.tool else "nothing to undo")
 
     def _show_key_figures(self, row: dict) -> None:
-        for value, name, (label, text) in zip(self.tile_values, self.tile_labels, key_figures(row, self.key_q)):
+        for value, name, (label, text) in zip(self.tile_values, self.tile_labels, key_figures(row)):
             name.setText(label)
             value.setText(text)
 

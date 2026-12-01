@@ -70,7 +70,7 @@ class ExamplePlot(Plot):
 
 def _image_values(image: dict) -> dict:
     """The core columns of images.json (docs/output_format.md 4) – the per_image values of the
-    evaluation modules are in `image` too, under their names (e.g. image["phi_q10"])."""
+    evaluation modules are in `image` too, under their names (e.g. image["pi"])."""
     return {
         "image": image["image"],                            # <ID>_<image>
         "path": image.get("path"),                          # source file

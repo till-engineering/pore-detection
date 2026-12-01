@@ -1,7 +1,7 @@
-"""Critical pores (Pareto): the pores sorted by their contribution A g^q to the pore index phi_q.
+"""Critical pores (Pareto): the pores sorted by their contribution A g to the pore index pi.
 
 Bars: the `top` pores with the largest contribution, colored by zone (outer / inner); line on a second axis: cumulative share of the sum over all pores
-in %. Shows whether a few large pores near the surface decide phi_q or many small ones – and which
+in %. Shows whether a few large pores near the surface decide pi or many small ones – and which
 pores to check in the viewer (artefacts count as well).
 
 Right of it the sample (straightened, outer surface on top, a little embedding resin around it)
@@ -12,15 +12,10 @@ Numbers of one image: the rank by contribution, 1 = largest, up to `top` – the
 on the sample. Display only: pore_id (pores.json, viewer) stays as it is. Over the whole ID the
 labels stay image/pore_id.
 
-The contributions come from the evaluation module pore_index (weighted_area_q…_px2, computed with
-its pore_stress); q must be one of its q_values. Over the whole ID: the critical pores of all
-images together, labelled image/pore.
-
-all_q: true (optional) also saves the plot for every q of pore_index (every weighted_area_q…
-column) in plots/all_q/<name>_q<q>.png – only saved, the viewer shows the plot with q.
+The contributions come from the evaluation module pore_index (weighted_area_px2, computed with
+its pore_stress and its Weibull weight g). Over the whole ID: the critical pores of all images
+together, labelled image/pore.
 """
-
-import re
 
 import numpy as np
 
@@ -35,7 +30,7 @@ LEADER_PT = (12, 20, 30)                    # tried lengths of the line from the
 LEADER_LW = 0.6
 TURNS_DEG = (0, 30, -30, 60, -60, 90, -90, 135, -135, 180)     # tried directions, relative to "outwards"
 LABEL_ROOM = 0.07                           # free border around the sample picture, share of its long side
-ALL_Q_DIR = "all_q"                         # subfolder of plots/ for the plots of every q (all_q: true)
+WEIGHTED = "weighted_area_px2"              # contribution A g of a pore (pore_index)
 RANK_AXIS = "pore no., 1 = largest"         # axis label of one image: numbers are ranks, not pore_id
 
 
@@ -50,11 +45,9 @@ def ranks(weighted: np.ndarray) -> list[str]:
 
 @register("critical_pores")
 class CriticalPores(Plot):
-    """Pareto of the pore contributions A g^q to phi_q, colored by zone."""
+    """Pareto of the pore contributions A g to pi, colored by zone."""
 
-    params = {"q": "exponent q (one of the q_values of pore_index)",
-              "top": "number of pores shown as bars",
-              "all_q": "true = also save the plot for every q of pore_index in plots/all_q/ (not shown)"}
+    params = {"top": "number of pores shown as bars"}
     pore_columns = ["pore_id", "zeta"]
     needs_picture = True
     size_in = (11.0, 4.4)           # room for the sample on the right
@@ -68,7 +61,7 @@ class CriticalPores(Plot):
             ax.set_subplotspec(grid[0])
             self._sample(ax.figure.add_subplot(grid[1]), picture, pores, weighted, zeta)
         summary = self._draw(ax, weighted, labels, zeta, RANK_AXIS)
-        ax.set_title(f"Critical pores for Φ_q, q = {self.q:g} ({len(weighted)} pores){summary}")
+        ax.set_title(f"Critical pores for Π ({len(weighted)} pores){summary}")
 
     def _sample(self, ax, picture, pores, weighted, zeta) -> None:
         """The straightened sample, the top pores numbered next to them with a thin line to the pore
@@ -134,25 +127,12 @@ class CriticalPores(Plot):
         short = {name: name.split("_")[-1] for name in images["image"]}
         labels = [f"{short.get(name, name)}/{int(i)}" for name, i in zip(pores["image"], pores["pore_id"])]
         summary = self._draw(ax, weighted, labels, pores["zeta"].to_numpy(dtype=float), "image/pore")
-        ax.set_title(f"Critical pores for Φ_q, q = {self.q:g} – {len(images)} images, {len(weighted)} pores"
-                     f"{summary}")
-
-    def extra_plots(self, pores) -> dict:
-        """all_q: this plot for every q of pore_index (found from the weighted_area_q…_px2 columns)."""
-        if not getattr(self, "all_q", False):
-            return {}
-        found = re.findall(r"^weighted_area_q([0-9_]+)_px2$", "\n".join(pores.columns), flags=re.MULTILINE)
-        result = {}
-        for text in sorted(found, key=lambda t: float(t.replace("_", "."))):
-            q = float(text.replace("_", "."))
-            result[f"{ALL_Q_DIR}/{self.name}_q{text}"] = type(self)(**{**self._params, "q": q, "all_q": False})
-        return result
+        ax.set_title(f"Critical pores for Π – {len(images)} images, {len(weighted)} pores{summary}")
 
     def _column(self, pores) -> str:
-        column = "weighted_area_q" + f"{self.q:g}".replace(".", "_") + "_px2"
-        if column not in pores.columns:
-            raise MissingData(f"{column} missing (pore_index not active, or q = {self.q:g} not in its q_values)")
-        return column
+        if WEIGHTED not in pores.columns:
+            raise MissingData(f"{WEIGHTED} missing (evaluation module pore_index not active)")
+        return WEIGHTED
 
     def _draw(self, ax, weighted, labels, zeta, what) -> str:
         """Bars + cumulative line; returns the summary line for the title ("top 5 = 72 % · top 20 = 98 %")."""
@@ -172,7 +152,7 @@ class CriticalPores(Plot):
         ax.tick_params(axis="x", which="minor", bottom=False, top=False)
         ax.set_xlim(-0.6, len(shown) - 0.4)
         ax.set_xlabel(f"{what} (sorted by contribution)")
-        ax.set_ylabel("contribution to Σ A g^q (%)")
+        ax.set_ylabel("contribution to Σ A g (%)")
         ax.tick_params(axis="y", which="both", right=False)
 
         cumulative = np.cumsum(100 * weighted[order] / total)[:len(shown)]

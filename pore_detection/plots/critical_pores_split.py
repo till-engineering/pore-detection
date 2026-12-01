@@ -1,19 +1,19 @@
 """Critical pores, split: the Pareto of critical_pores, every bar split into area and stress share.
 
-Same bars as critical_pores (height = share of the pore in Σ A g^q, same order, same cumulative
-line, same sample picture on the right). In log space the contribution of a pore to phi_q is a sum
+Same bars as critical_pores (height = share of the pore in Σ A g, same order, same cumulative
+line, same sample picture on the right). In log space the contribution of a pore to pi is a sum
 of two terms, both <= 0:
 
-    log10(A g^q / A_Mess) = log10(A / A_Mess) + log10(g^q)
-                            area term            stress term
+    log10(A g / A_Mess) = log10(A / A_Mess) + log10(g)
+                          area term            stress term
 
-A in px², A_Mess = frame rectangle of the image in px² (pore_index: outer + inner zone), g^q = A g^q / A
-(the effective stress of the pore for the pore_stress of pore_index, also for pores split at the
+A in px², A_Mess = frame rectangle of the image in px² (pore_index: outer + inner zone), g = A g / A
+(the effective Weibull weight of the pore for the pore_stress of pore_index, also for pores split at the
 zone boundary). Both terms say by how many decades the contribution lies below 1 (the whole sample
 one pore at the surface); the bar is split in the ratio of their sizes:
 
     lower part (area)    |log10(A / A_Mess)|   large = the pore is small compared to the sample
-    upper part (stress)  |log10(g^q)|          large = the pore lies far from the surface
+    upper part (stress)  |log10(g)|            large = the pore lies far from the surface
 
 The zone (outer / inner) is the frame around the bar. Over the whole ID: every pore with the sample
 area of its own image.
@@ -31,7 +31,7 @@ MEASURING = ("sample_area_outer_px2", "sample_area_inner_px2")
 
 @register("critical_pores_split")
 class CriticalPoresSplit(CriticalPores):
-    """Pareto of A g^q as critical_pores, every bar split in log space into area and stress share."""
+    """Pareto of A g as critical_pores, every bar split in log space into area and stress share."""
 
     columns = list(MEASURING)
     pore_columns = ["pore_id", "zeta", "area_px2"]
@@ -47,7 +47,7 @@ class CriticalPoresSplit(CriticalPores):
             self._sample(ax.figure.add_subplot(grid[1]), picture, pores, weighted, zeta)
         summary = self._draw_split(ax, weighted, pores["area_px2"].to_numpy(dtype=float), measuring,
                                    labels, zeta, RANK_AXIS)
-        ax.set_title(f"Critical pores for Φ_q, q = {self.q:g}, area | stress ({len(weighted)} pores){summary}")
+        ax.set_title(f"Critical pores for Π, area | stress ({len(weighted)} pores){summary}")
 
     def plot_id(self, ax, images, pores):
         weighted = pores[self._column(pores)].to_numpy(dtype=float)
@@ -57,7 +57,7 @@ class CriticalPoresSplit(CriticalPores):
         measuring = pores["image"].map(sample_area).to_numpy(dtype=float)
         summary = self._draw_split(ax, weighted, pores["area_px2"].to_numpy(dtype=float), measuring,
                                    labels, pores["zeta"].to_numpy(dtype=float), "image/pore")
-        ax.set_title(f"Critical pores for Φ_q, q = {self.q:g}, area | stress – {len(images)} images, "
+        ax.set_title(f"Critical pores for Π, area | stress – {len(images)} images, "
                      f"{len(weighted)} pores{summary}")
 
     def _draw_split(self, ax, weighted, area, measuring, labels, zeta, what) -> str:
@@ -76,7 +76,7 @@ class CriticalPoresSplit(CriticalPores):
         stress_term = np.maximum(-np.log10(weighted[shown] / area[shown]), 0.0)    # float noise at g = 1
         lower = share * area_term / np.maximum(area_term + stress_term, 1e-12)
         ax.bar(x, lower, color=AREA_FILL, linewidth=0, label="area |log A/A_Mess|")
-        ax.bar(x, share - lower, bottom=lower, color=STRESS_FILL, linewidth=0, label="stress |log g^q|")
+        ax.bar(x, share - lower, bottom=lower, color=STRESS_FILL, linewidth=0, label="stress |log g|")
         frames = [OUTER if zeta[i] >= 0.5 else INNER for i in shown]
         ax.bar(x, share, fill=False, edgecolor=frames, linewidth=FRAME_LW)
         ax.bar([0], [0], fill=False, edgecolor=OUTER, linewidth=FRAME_LW, label="outer zone (frame)")
@@ -85,7 +85,7 @@ class CriticalPoresSplit(CriticalPores):
         ax.tick_params(axis="x", which="minor", bottom=False, top=False)
         ax.set_xlim(-0.6, len(shown) - 0.4)
         ax.set_xlabel(f"{what} (sorted by contribution)")
-        ax.set_ylabel("contribution to Σ A g^q (%)")
+        ax.set_ylabel("contribution to Σ A g (%)")
         ax.tick_params(axis="y", which="both", right=False)
 
         cumulative = np.cumsum(100 * weighted[order] / total)[:len(shown)]

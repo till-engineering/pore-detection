@@ -10,8 +10,8 @@ image itself does not fail – plots only show values that are already computed.
 Plots over the whole ID (optional Plot.plot_id) are drawn at the end of a run and after every
 manual correction, from images.json and the pores.json of all images (read back, never Excel).
 
-Extra plots (optional Plot.extra_plots, e.g. a plot for every q): drawn and saved with the others,
-in a subfolder of plots/ (key "all_q/critical_pores_q5"); the viewer shows only plots/<name>.png.
+Extra plots (optional Plot.extra_plots, e.g. a plot for several parameter values): drawn and saved with the others,
+in a subfolder of plots/ (key "<subfolder>/<name>"); the viewer shows only plots/<name>.png.
 
 Also here: log classes and kernel density for distribution plots, so that every plot (image and
 ID) computes them the same way – plots never import each other.

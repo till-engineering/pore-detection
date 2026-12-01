@@ -9,9 +9,12 @@ Tools (coordinates in pixels of the full image):
                     to the sample and passes no filter
     area(points)    counted pores lying completely inside are rejected (drawn ones are erased)
     set_frame(points)  five clicks set the sample frame by hand (core/manual_frame.py, PLAN.md 7.11);
-                    the frame columns, the evaluation and the plots follow it. Every counted pore with
-                    a pixel outside the rectangle is rejected (drawn ones too, they are kept); only the
-                    newest frame counts, pores an earlier frame rejected come back first
+                    the frame columns, the evaluation and the plots follow it. Only the newest frame
+                    counts: a pore with a pixel outside the rectangle is rejected (filter "frame", as
+                    the automatic frame does; drawn ones too, they are kept), one inside is counted
+                    again if only a frame had rejected it. Clicks made before the frame lose against it
+                    outside the rectangle, clicks made after it win. A frame never marks a pore as
+                    changed by hand
     set_scale(um_per_px)  scale set by hand: replaces the detected one for the evaluation (values in
                     µm, frame columns); detection and filters keep the result of the run
     undo(), reset() the last / all corrections of the image are taken back
@@ -45,6 +48,12 @@ from .types import FrameMissing, ImageContext, LabeledPores, SampleFrame
 MANUAL = "manual"               # filter name of pores rejected by hand
 SEARCH_RADIUS_PX = 3            # a click this close to a pore still hits it
 
+Status = tuple[str, str] | None                 # None = counted, else (filter, reason) of the rejection
+OUTSIDE = (FRAME_FILTER, FRAME_REASON)          # rejected by a frame (automatic or set by hand)
+REMOVED = (MANUAL, "removed by hand")
+REMOVED_AREA = (MANUAL, "removed by hand (area)")
+UNKNOWN = ("unknown", "rejected by the run")    # automatic reason lost (corrections.json of older versions)
+
 
 @dataclass(frozen=True)
 class Correction:
@@ -73,24 +82,38 @@ class Correction:
 
 @dataclass
 class _Labels:
-    """Counted and rejected pores of one image in full size, plus who was changed by hand."""
+    """Counted and rejected pores of one image in full size, and what decides the status of each.
+
+    The status of a pore (counted, or rejected with filter and reason) follows from the run
+    (`automatic`), the newest frame set by hand (`frame_step`, `outside`) and the clicks (`hand`):
+    without clicks a pore is as in the run, except that a frame set by hand decides for every pore
+    the run counted or rejected only because of its frame (`_baseline`). A click wins over that; a
+    later frame wins over older clicks for the pores outside it (`_status`). Who was changed by hand
+    (added / removed) is not kept along but compared against the baseline (`_marks`): so it cannot
+    get out of step, and a frame alone never marks a pore as changed by hand."""
 
     labels: np.ndarray
     rejected_labels: np.ndarray
-    rejected: dict[int, tuple[str, str]]        # pore_id -> (filter, reason)
-    added: set[int] = field(default_factory=set)        # counted by hand (restored or drawn)
-    removed: set[int] = field(default_factory=set)      # rejected by hand
+    rejected: dict[int, tuple[str, str]]        # current status of the rejected pores: pore_id -> (filter, reason)
+    automatic: dict[int, tuple[str, str]]       # rejected by the run: pore_id -> (filter, reason); all others counted
+    hand: dict[int, tuple[Status, int]] = field(default_factory=dict)  # status set by a click / area, step of it;
+                                                # only where it differs from the baseline at that time
     drawn: set[int] = field(default_factory=set)
     frame: SampleFrame | None = None            # sample frame (automatic or set by hand), None = none
-    outside: dict[int, bool] = field(default_factory=dict)  # rejected by the frame set by hand ->
-                                                # was counted by hand before (comes back so)
+    frame_step: int | None = None               # step of the frame set by hand, None = the frame of the run
+    outside: frozenset[int] = frozenset()       # pores with a pixel outside the frame set by hand
+    step: int = 0                               # number of the next action (orders clicks and frames)
+    top_id: int = 0                             # highest id ever given to a drawn pore: an id is never
+                                                # given twice (the detector's score belongs to the old pore)
     pixel_size_um: float | None = None          # scale (detected or set by hand), None = unknown
     scale_by_hand: bool = False
 
-    def copy(self) -> "_Labels":
-        return _Labels(self.labels.copy(), self.rejected_labels.copy(), dict(self.rejected),
-                       set(self.added), set(self.removed), set(self.drawn), self.frame, dict(self.outside),
-                       self.pixel_size_um, self.scale_by_hand)
+    def copy(self, arrays: bool = True) -> "_Labels":
+        """Independent copy; arrays=False: without the label images (None)."""
+        return replace(self, labels=self.labels.copy() if arrays else None,
+                       rejected_labels=self.rejected_labels.copy() if arrays else None,
+                       rejected=dict(self.rejected), automatic=dict(self.automatic), hand=dict(self.hand),
+                       drawn=set(self.drawn))
 
 
 @dataclass(frozen=True)
@@ -125,8 +148,10 @@ class Corrections:
         self.evaluators = [registry.create("evaluation", e) for e in config.evaluation]
         self.plots = [registry.create("plots", e) for e in config.plots]
         self.layout: dict[str, str | None] = dict(CORE_EXCEL)   # column -> sheet of the results Excel
-        self._automatic: dict[str, tuple] = {}     # image -> automatic state (TIFF bytes, rejected, frame,
-                                                    # pixel size, scale set by hand)
+        self._automatic: dict[str, tuple] = {}     # image -> state before the first change in this viewer
+                                                    # (TIFF bytes of both label images, _Labels without them)
+        self._earlier: dict[str, list[dict]] = {}  # image -> corrections of earlier viewer sessions (as saved;
+                                                    # they cannot be undone any more)
         self._image_names: dict[str, set[str]] = {}    # image -> names of evaluation images written so far
         self._scores: dict[str, pd.DataFrame | None] = {}  # image -> score column of the detector (pore_id +
                                                     # score) as first read; a new pore (drawn, restored from
@@ -178,21 +203,21 @@ class Session:
         self.drawing = self.original if draw_path == path else io.load_image(draw_path, self.info.image_id)[1]
         self.roi = _read(self.folder / writer.ROI_MASK_TIF, cv2.IMREAD_GRAYSCALE) > 0
         self.top, self.bottom, self.left, self.right = _bounding_box(self.roi)
+        rejected = _rejected_dict(writer.read_table(self.folder / writer.REJECTED_JSON))
         self.current = _Labels(_read(self.folder / writer.LABELS_TIF, cv2.IMREAD_UNCHANGED),
                                _read(self.folder / writer.REJECTED_LABELS_TIF, cv2.IMREAD_UNCHANGED),
-                               _rejected_dict(writer.read_table(self.folder / writer.REJECTED_JSON)),
+                               rejected, dict(rejected),
                                frame=frame_from_columns(self.row), pixel_size_um=_number(self.row.get("pixel_size_um")),
                                scale_by_hand=_flag(self.row.get("scale_by_hand")))
         saved_path = self.folder / writer.CORRECTIONS_JSON
         if store._automatic.get(image):             # corrected before in this viewer: the exact state again
-            with store.lock:                        # (who was rejected by the frame is not in the files)
+            with store.lock:
                 self.current = self._from_automatic(store._lists.get(image, []))[0]
-        elif saved_path.exists():                   # corrected earlier while the viewer was open
-            saved = json.loads(saved_path.read_text(encoding="utf-8"))
-            self.current.added, self.current.removed = set(saved["added"]), set(saved["removed"])
-            self.current.drawn = set(saved["drawn"])
-            self.current.outside = {p: p in self.current.drawn for p, why in self.current.rejected.items()
-                                    if why == (MANUAL, FRAME_REASON)}
+        else:                                       # files on disk: the run, or corrected in an earlier viewer
+            saved = json.loads(saved_path.read_text(encoding="utf-8")) if saved_path.exists() else None
+            store._earlier[image] = list(saved["corrections"]) if saved else []
+            if saved:
+                _load_saved(self.current, saved)
         self.state: State | None = None             # after the last action
         self.defer_plots = False                    # True (check window): actions draw no plots, render_plots()
                                                     # draws those of the image and the ID once at the end
@@ -257,18 +282,21 @@ class Session:
 
     def _from_automatic(self, corrections: list[Correction]) -> tuple["_Labels", list[Correction]]:
         """The automatic state with `corrections` applied, and those of them that changed something."""
-        labels, rejected_labels, rejected, frame, pixel_size_um, scale_by_hand = self.store._automatic[self.image]
-        current = _Labels(_decode(labels), _decode(rejected_labels), dict(rejected), frame=frame,
-                          pixel_size_um=pixel_size_um, scale_by_hand=scale_by_hand)
+        labels, rejected_labels, start = self.store._automatic[self.image]
+        current = replace(start.copy(arrays=False), labels=_decode(labels), rejected_labels=_decode(rejected_labels))
         return current, [c for c in corrections if _apply(current, c, self.roi)]
 
     def _remember_automatic(self) -> None:
-        """Before the first change the files on disk are the automatic state: keep their bytes."""
+        """Before the first change in this viewer the files on disk are the starting state: keep
+        their bytes (compressed) and the rest of the state."""
         if self.image not in self.store._automatic:
             self.store._automatic[self.image] = ((self.folder / writer.LABELS_TIF).read_bytes(),
                                                  (self.folder / writer.REJECTED_LABELS_TIF).read_bytes(),
-                                                 dict(self.current.rejected), self.current.frame,
-                                                 self.current.pixel_size_um, self.current.scale_by_hand)
+                                                 self.current.copy(arrays=False))
+
+    def _all_corrections(self) -> list[dict]:
+        """Corrections of earlier viewer sessions and of this one, as saved."""
+        return [*self.store._earlier.get(self.image, []), *(c.to_dict() for c in self.store._lists.get(self.image, []))]
 
     def _unchanged(self) -> State:
         if self.state is None:
@@ -286,7 +314,7 @@ class Session:
             plots = self._plots(snapshot.labels, row, per_pore)                 # the viewer shows them at once
         self.row = row
         self.state = replace(self._snapshot(row, per_pore, snapshot), plots=plots, images=images)
-        corrections = [c.to_dict() for c in self.store._lists.get(self.image, [])]
+        corrections = self._all_corrections()
         rejected = self.state.rejected
         written = self.store._image_names.setdefault(self.image, set())
         stale = written - set(images)               # e.g. stress_field after the frame is gone again
@@ -350,7 +378,7 @@ class Session:
                                                              *FRAME_COLUMNS)}
         keep.update(pixel_size_um=state.pixel_size_um, scale_by_hand=state.scale_by_hand)
         keep.update(frame_columns(state.frame, state.pixel_size_um))
-        row = {**keep, "manual_corrections": len(self.store._lists.get(self.image, [])), **per_image}
+        row = {**keep, "manual_corrections": len(self._all_corrections()), **per_image}
         return row, per_pore, images
 
     def _write(self, state: "_Labels", rejected: pd.DataFrame, row: dict, per_pore: pd.DataFrame,
@@ -364,8 +392,7 @@ class Session:
             (self.folder / (name if name.endswith(".jpg") else f"{name}.tif")).unlink(missing_ok=True)
         if plots is not None:
             writer.write_plots(self.folder, plots)
-        writer.write_corrections(self.folder, self.image, corrections, sorted(state.added), sorted(state.removed),
-                                 sorted(state.drawn))
+        writer.write_corrections(self.folder, self.image, corrections, _saved(state))
         table = writer.read_table(store.results_dir / writer.IMAGES_JSON)
         rows = [row if r["image"] == self.image else r for r in table.to_dict("records")]
         per_image = pd.DataFrame(rows, columns=list(dict.fromkeys([*table.columns, *row])))
@@ -379,9 +406,9 @@ class Session:
 
     def _snapshot(self, row: dict, per_pore: pd.DataFrame, state: "_Labels | None" = None) -> State:
         state = state or self.current.copy()
+        added, removed = _marks(state)
         return State(state.labels, state.rejected_labels, _rejected_table(state.rejected), per_pore, row,
-                     frozenset(state.added), frozenset(state.removed),
-                     len(self.store._lists.get(self.image, [])), True)
+                     frozenset(added), frozenset(removed), len(self.store._lists.get(self.image, [])), True)
 
 
 def _score_table(per_pore: pd.DataFrame, detection: Config) -> pd.DataFrame | None:
@@ -402,20 +429,20 @@ def _rejected_table(rejected: dict) -> pd.DataFrame:
 
 def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
     """Apply one correction; False if it hit nothing (then nothing changed)."""
+    applied = _apply_action(state, c, roi)
+    if applied:
+        state.step += 1
+    return applied
+
+
+def _apply_action(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
+    step = state.step
     if c.action == "restore":
         pore = _label_at(state.rejected_labels, c.x, c.y)
         if pore == 0:
             return False
-        _move(state.rejected_labels, state.labels, pore)
-        state.rejected.pop(pore, None)
-        if pore in state.outside:                   # rejected by the frame: back to the state before it
-            state.removed.discard(pore)
-            if state.outside.pop(pore):
-                state.added.add(pore)
-        elif pore in state.removed:
-            state.removed.discard(pore)             # back to the automatic state
-        else:
-            state.added.add(pore)
+        _set_by_hand(state, pore, None, step)
+        _settle(state, pore)
         return True
 
     if c.action == "scale":
@@ -425,8 +452,7 @@ def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
         return True
 
     if c.action == "frame":
-        state.frame = frame_from_clicks(c.points)
-        _reject_outside(state)
+        _apply_frame(state, frame_from_clicks(c.points), step)
         return True
 
     if c.action == "remove":
@@ -436,10 +462,8 @@ def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
         if pore in state.drawn:
             _erase(state, pore)
         else:
-            _move(state.labels, state.rejected_labels, pore)
-            state.rejected[pore] = (MANUAL, "removed by hand")
-            state.added.discard(pore)
-            state.removed.add(pore)
+            _set_by_hand(state, pore, REMOVED, step)
+            _settle(state, pore)
         return True
 
     window, region = _rasterize(c.points, state.labels.shape)
@@ -447,19 +471,22 @@ def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
         region &= roi[window]
         if not region.any():
             return False
-        new = max(int(state.labels.max()), int(state.rejected_labels.max())) + 1
+        new = max(int(state.labels.max()), int(state.rejected_labels.max()), state.top_id) + 1
+        state.top_id = new
+        swallowed = set()
         for source in (state.labels, state.rejected_labels):
             for old in np.unique(source[window][region]):
                 if old:
                     pixels = source == old          # may reach beyond the outline
                     source[pixels] = 0
                     state.labels[pixels] = new      # the drawing swallows touched pores completely
-                    state.rejected.pop(int(old), None)
-                    state.outside.pop(int(old), None)
-                    for group in (state.added, state.removed, state.drawn):
-                        group.discard(int(old))
+                    swallowed.add(int(old))
+        for old in swallowed:                       # gone: nothing may stay of them (their id can come again)
+            for table in (state.rejected, state.automatic, state.hand):
+                table.pop(old, None)
+            state.drawn.discard(old)
+        state.outside = state.outside - swallowed
         state.labels[window][region] = new
-        state.added.add(new)
         state.drawn.add(new)
         return True
 
@@ -475,49 +502,132 @@ def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
             if pore in state.drawn:
                 _erase(state, pore)
             else:
-                _move(labels, rejected_labels, pore)
-                state.rejected[pore] = (MANUAL, "removed by hand (area)")
-                state.added.discard(pore)
-                state.removed.add(pore)
+                _set_by_hand(state, pore, REMOVED_AREA, step)
+                _settle(state, pore, labels, rejected_labels)
         return bool(hit)
     raise ValueError(f"unknown correction {c.action!r}")
 
 
-def _reject_outside(state: _Labels) -> None:
-    """Frame set by hand: only the newest frame counts. Pores an earlier frame rejected come back
-    first (unless restored or changed by hand meanwhile) – also those the automatic frame of the run
-    rejected –, then every counted pore with a pixel centre outside the rectangle is rejected
-    (filter manual) – drawn ones too, they are kept."""
-    back = [p for p in state.outside if state.rejected.get(p) == (MANUAL, FRAME_REASON)]
-    automatic = [p for p, why in state.rejected.items() if why == (FRAME_FILTER, FRAME_REASON)]
-    if back or automatic:
-        flat, ids = geometry.pixels(state.rejected_labels)
-        flat = flat[np.isin(ids, back + automatic)]
-        state.labels.flat[flat] = state.rejected_labels.flat[flat]
-        state.rejected_labels.flat[flat] = 0
-        for pore in back:
-            state.rejected.pop(pore)
-            state.removed.discard(pore)
-            if state.outside[pore]:
-                state.added.add(pore)
-        for pore in automatic:                      # rejected in the automatic state: counted = added
-            state.rejected.pop(pore)
-            state.added.add(pore)
-    state.outside = {}
+def _baseline(state: _Labels, pore: int) -> Status:
+    """Status of a pore without any click: as in the run; with a frame set by hand that frame decides
+    instead of the automatic one (for every pore the run counted or rejected by its frame; a drawn
+    pore counts as counted by the run)."""
+    automatic = state.automatic.get(pore)
+    if state.frame_step is None or (automatic is not None and automatic[0] != FRAME_FILTER):
+        return automatic
+    return OUTSIDE if pore in state.outside else None
 
-    flat, ids = geometry.pixels(state.labels)
-    y, x = np.divmod(flat, state.labels.shape[1])
-    hit = np.unique(ids[outside(state.frame, y, x)])
-    if hit.size == 0:
-        return
-    flat = flat[np.isin(ids, hit)]
+
+def _status(state: _Labels, pore: int) -> Status:
+    """Status of a pore now: the click on it, unless a later frame set by hand rejects it."""
+    entry = state.hand.get(pore)
+    if entry is None:
+        return _baseline(state, pore)
+    if state.frame_step is not None and entry[1] < state.frame_step and pore in state.outside:
+        return OUTSIDE
+    return entry[0]
+
+
+def _marks(state: _Labels) -> tuple[set[int], set[int]]:
+    """(added, removed): counted although the baseline rejects (or drawn), rejected although the
+    baseline counts. Only pores with a click or a drawing can differ from the baseline."""
+    added, removed = set(), set()
+    for pore in state.hand.keys() | state.drawn:
+        status, baseline = _status(state, pore), _baseline(state, pore)
+        if status is None and (baseline is not None or pore in state.drawn):
+            added.add(pore)
+        elif status is not None and baseline is None:
+            removed.add(pore)
+    return added, removed
+
+
+def _set_by_hand(state: _Labels, pore: int, status: Status, step: int) -> None:
+    """A click sets the status of a pore. If that is what the baseline says anyway, the click only
+    takes back an earlier one: the pore is as without clicks again (e.g. its automatic reason)."""
+    if (status is None) == (_baseline(state, pore) is None):
+        state.hand.pop(pore, None)
+    else:
+        state.hand[pore] = (status, step)
+
+
+def _settle(state: _Labels, pore: int, labels: np.ndarray | None = None,
+            rejected_labels: np.ndarray | None = None) -> None:
+    """Bring one pore to its status: pixels into the right label image, reason. labels /
+    rejected_labels: views that contain the whole pore (default: the full images)."""
+    labels = state.labels if labels is None else labels
+    rejected_labels = state.rejected_labels if rejected_labels is None else rejected_labels
+    status = _status(state, pore)
+    if status is None:
+        if state.rejected.pop(pore, None) is not None:
+            _move(rejected_labels, labels, pore)
+    else:
+        if pore not in state.rejected:
+            _move(labels, rejected_labels, pore)
+        state.rejected[pore] = status
+
+
+def _apply_frame(state: _Labels, frame: SampleFrame, step: int) -> None:
+    """Frame set by hand: which pores have a pixel centre outside the rectangle, then every pore to
+    its status (the frame changes the baseline of many pores at once)."""
+    state.frame, state.frame_step = frame, step
+    width = state.labels.shape[1]
+    counted, rejected = geometry.pixels(state.labels), geometry.pixels(state.rejected_labels)
+    hits = []
+    for flat, ids in (counted, rejected):
+        y, x = np.divmod(flat, width)
+        hits.append(ids[outside(frame, y, x)])
+    state.outside = frozenset(map(int, np.unique(np.concatenate(hits))))
+
+    to_reject = [p for p in map(int, np.unique(counted[1])) if _status(state, p) is not None]
+    to_count = [p for p in map(int, np.unique(rejected[1])) if _status(state, p) is None]
+    flat = counted[0][np.isin(counted[1], to_reject)]
     state.rejected_labels.flat[flat] = state.labels.flat[flat]
     state.labels.flat[flat] = 0
-    for pore in map(int, hit):
-        state.outside[pore] = pore in state.added
-        state.rejected[pore] = (MANUAL, FRAME_REASON)
-        state.added.discard(pore)
-        state.removed.add(pore)
+    flat = rejected[0][np.isin(rejected[1], to_count)]
+    state.labels.flat[flat] = state.rejected_labels.flat[flat]
+    state.rejected_labels.flat[flat] = 0
+    for pore in to_count:
+        state.rejected.pop(pore, None)
+    for pore in [*to_reject, *state.rejected]:      # the reason may change too (e.g. frame <-> run)
+        state.rejected[pore] = _status(state, pore)
+
+
+def _saved(state: _Labels) -> dict:
+    """What corrections.json keeps besides the list of corrections: the marks for the viewer, and
+    all a later viewer needs to go on correcting (the automatic statuses are no longer in the files)."""
+    added, removed = _marks(state)
+    return {"added": sorted(added), "removed": sorted(removed), "drawn": sorted(state.drawn),
+            "automatic": [[p, f, r] for p, (f, r) in sorted(state.automatic.items())],
+            "hand": [[p, None if s is None else s[0], None if s is None else s[1], step]
+                     for p, (s, step) in sorted(state.hand.items())],
+            "frame_step": state.frame_step, "outside": sorted(state.outside), "step": state.step,
+            "top_id": state.top_id}
+
+
+def _load_saved(state: _Labels, saved: dict) -> None:
+    """State of an image corrected in an earlier viewer (files on disk = corrected state)."""
+    state.drawn = {int(p) for p in saved.get("drawn", [])}
+    if "automatic" in saved:
+        state.automatic = {int(p): (str(f), str(r)) for p, f, r in saved["automatic"]}
+        state.hand = {int(p): (None if f is None else (str(f), str(r)), int(s)) for p, f, r, s in saved["hand"]}
+        state.frame_step = saved["frame_step"]
+        state.outside = frozenset(int(p) for p in saved["outside"])
+        state.step = int(saved["step"])
+        state.top_id = int(saved.get("top_id", 0))
+        return
+    # corrections.json of an older version (only added / removed / drawn): rebuilt as far as possible.
+    # A frame set by hand then rejected with filter manual; such pores count as rejected by the
+    # run's frame now (a new frame decides about them again)
+    by_frame = {p for p, why in state.rejected.items() if why == (MANUAL, FRAME_REASON)}
+    for pore in by_frame:
+        state.rejected[pore] = OUTSIDE
+    removed = {int(p) for p in saved.get("removed", [])} - by_frame
+    restored = {int(p) for p in saved.get("added", [])} - state.drawn
+    state.automatic = {p: why for p, why in state.rejected.items() if p not in removed}
+    state.automatic.update({p: UNKNOWN for p in restored})
+    state.hand = {p: (state.rejected[p], 0) for p in removed if p in state.rejected}
+    state.hand.update({p: (None, 0) for p in restored})
+    state.step = 1
 
 
 def _label_at(labels: np.ndarray, x: float, y: float, radius: int = SEARCH_RADIUS_PX) -> int:
@@ -548,8 +658,10 @@ def _move(source: np.ndarray, target: np.ndarray, pore: int) -> None:
 def _erase(state: _Labels, pore: int) -> None:
     """A drawn pore does not exist without its drawing: it disappears completely."""
     state.labels[state.labels == pore] = 0
-    for group in (state.added, state.removed, state.drawn):
-        group.discard(pore)
+    state.drawn.discard(pore)
+    state.hand.pop(pore, None)
+    state.rejected.pop(pore, None)
+    state.outside = state.outside - {pore}
 
 
 def _rasterize(points, shape: tuple[int, int]) -> tuple[tuple[slice, slice], np.ndarray]:
