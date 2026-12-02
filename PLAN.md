@@ -670,15 +670,15 @@ die Spannung – darum Teil der Probenanalyse, nutzbar für alle späteren Schri
 
 Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Proben-KOS).
 
-- **Formeln** (Folie „Porenkonzept“, Weibull-Modell seit 2026-12-01): Π_n,m = Σ A_i g_i / A_Mess;
-  Π_eff = w_o Σ_(i∈o) A_i g_i / A_Mess,o + w_u Σ_(i∈u) A_i g_i / A_Mess,u;
+- **Formeln** (Folie „Porenkonzept“, Weibull-Modell seit 2026-12-01): π_k,λ = Σ A_i g_i / A_Mess;
+  π_eff = w_o Σ_(i∈o) A_i g_i / A_Mess,o + w_u Σ_(i∈u) A_i g_i / A_Mess,u;
   w_o = (n_o+1)/(n_o+n_u+2), w_u = (n_u+1)/(n_o+n_u+2);
-  g_i = (1 − exp[−(σ_rel,i / m)^n]) / (1 − exp[−(1/m)^n]) (g = 0 bei σ_rel = 0, g = 1 bei σ_rel = 1).
-  n und m werden außerhalb des Programms gefittet und in der Config vorgegeben (ein Paar, Pflicht).
+  g_i = (1 − exp[−(σ_rel,i / λ)^k]) / (1 − exp[−(1/λ)^k]) (g = 0 bei σ_rel = 0, g = 1 bei σ_rel = 1).
+  k (Form) und λ (Skala) werden außerhalb des Programms gefittet und in der Config vorgegeben (ein Paar, Pflicht).
   **Ersetzt das alte Modell Φ_q = Σ A_i g_i^q / A_Mess** (mehrere q, Plot `phi_over_q`): hat sich als
   nicht zuverlässig genug gezeigt; ältere Läufe werden nicht mehr gelesen (Korrekturen im Viewer
-  brauchen n und m in ihrer `config_used.yaml`). Für großes m geht g gegen σ_rel^n, also das alte
-  Modell mit q = n.
+  brauchen k und λ in ihrer `config_used.yaml`). Für großes λ geht g gegen σ_rel^k, also das alte
+  Modell mit q = k.
 - **Spannung σ_rel = Spannungsfeld σ(ξ, ζ)** (umgesetzt 2026-11-05, ersetzt die fest eingebauten
   Lastfälle): ξ = x / Länge, ζ = z / Dicke im Proben-KOS (0 innen, 1 außen), beide auf 0..1 begrenzt.
   Ein Feld = eine YAML-Datei im Ordner `stress_fields_dir` (relativ zum Projektordner), **gleiches
@@ -695,14 +695,14 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   Spannung × Fläche).
 - **Zonen:** Grenze bei halber Dicke; A_Mess,o/u nach `measuring_area` (nur in der Config): `frame` (Standard) = Fläche des Rahmenrechtecks (Länge × Dicke) oben/unten, unabhängig von der Erkennung des Einbettmittels; `sample_mask` = Pixel der Probenmaske. Poren mit einem Pixel außerhalb des Rahmenrechtecks zählen nicht – verworfen mit Filter `frame`, beim automatischen Rahmen wie beim Handrahmen (ein Handrahmen holt die vom automatischen Rahmen verworfenen zuerst zurück). Poren über der Grenze
   werden **pixelweise geteilt**, jeder Teil zählt wie eine eigene Pore.
-- **Config:** `stress_fields_dir`, `stress`, `pore_stress`, `n`, `m` (Weibull, aus dem Fit), `cracks_outer` (n_o),
+- **Config:** `stress_fields_dir`, `stress`, `pore_stress`, `k`, `lambda` (Weibull, aus dem Fit), `cracks_outer` (n_o),
   `cracks_inner` (n_u), `hardness_outer` / `hardness_inner` (HBW, leer = nicht angegeben).
-- **Ausgabe pro Bild:** `stress_field` (Schlüssel), `stress_unit`, `weibull_n`, `weibull_m`, `pi`,
+- **Ausgabe pro Bild:** `stress_field` (Schlüssel), `stress_unit`, `weibull_k`, `weibull_lambda`, `pi`,
   `pi_eff`, `w_outer`, `w_inner`, `sample_area_outer_px2`, `sample_area_inner_px2`;
   Bild `stress_field.tif` (float32, das Feld über dem Probenrechteck, Zeile 0 = Außenkante, Raster
   768 Zellen entlang der längeren Seite wie im Labeler). **Pro Pore:** `xi`, `zeta` und `stress_centroid`
   (Schwerpunkt der ganzen Pore), `stress_max` (beide σ_rel), sowie ihr Beitrag A g
-  (`weighted_area_px2`, mit der gewählten Variante; Summe über die Poren / A_Mess = Π).
+  (`weighted_area_px2`, mit der gewählten Variante; Summe über die Poren / A_Mess = π).
 - **Nur pro Bild** – noch keine Zusammenfassung über die ID (Auswahl mehrerer Schliffe später).
 - Geprüft gegen eine unabhängige Rechnung über das volle Pixelraster: alle drei Varianten gleich
   bis auf Rundung (10⁻¹⁵).
@@ -711,7 +711,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   in der Infoleiste – wie im Labeler.
 - Offen: Werte über die ID, Härte außen/innen.
 - **Härte außen/innen** (Folie, 2026-10-18): nur Eingabe (Launcher, config.yaml) und Ausgabe, noch
-  ohne Wirkung auf Π. Offen, ob σ_rel = σ/σ_max oder Auslastung σ/σ_W (σ_W aus der Härte) gemeint ist.
+  ohne Wirkung auf π. Offen, ob σ_rel = σ/σ_max oder Auslastung σ/σ_W (σ_W aus der Härte) gemeint ist.
   σ_rel ist nur in `PoreIndex.stress_at` definiert, g nur in `PoreIndex.weight`; dort ist die Härte für
   Modelländerungen greifbar.
 
@@ -719,7 +719,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
 
 - **Eine** Datei `<ID>_results.xlsx`, Blätter nach Thema: **Pores** (Porenanzahl, Flächen,
   Porosität, Probendicke/-länge, manuelle Korrekturen), **Stress** (Eingaben Lastfall/Variante/n_o/n_u,
-  n, m, Π, Π_eff, w_o, w_u), **Detection** (µm/px, gelesener Maßstab, Drehwinkel, Keilwinkel),
+  k, λ, π, π_eff, w_o, w_u), **Detection** (µm/px, gelesener Maßstab, Drehwinkel, Keilwinkel),
   **ID**, **Errors**. Jedes Blatt beginnt mit der Bildspalte.
 - **JSON bleibt vollständig** (Programm, Viewer, Korrekturen). Nur in JSON: Pfad, Pixelpositionen
   von Maßstab/Kasten, KOS-Ursprung, Zonenflächen.
@@ -731,7 +731,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
 
 ### 7.8 Launcher: Reiter „Evaluations“ (beschlossen und umgesetzt 2026-10-18)
 
-- Eingaben der Auswertungsmodule (z. B. `pore_index`: n_o, n_u, `pore_stress`, n, m) im
+- Eingaben der Auswertungsmodule (z. B. `pore_index`: n_o, n_u, `pore_stress`, k, λ) im
   Launcher, Reiter „Evaluations“ (`gui/launcher/evaluations.py`).
 - **Generisch:** aus den Auswertungsmodulen in `config.yaml` gebaut – Zahl → Zahlenfeld, Liste von
   Zahlen → Textfeld „1, 1.5, 2“, ja/nein → Checkbox, Text mit `choices` des Moduls → Auswahl.

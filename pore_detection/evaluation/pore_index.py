@@ -1,14 +1,14 @@
 """Pore index (Porenkonzept): pore area weighted with the local stress, per image.
 
-    pi_n,m = sum_i A_i g_i / A_Mess
+    pi_k,lambda = sum_i A_i g_i / A_Mess
     pi_eff = w_o sum_(i in o) A_i g_i / A_Mess,o + w_u sum_(i in u) A_i g_i / A_Mess,u
     w_o = (n_o + 1) / (n_o + n_u + 2),  w_u = (n_u + 1) / (n_o + n_u + 2)
 
-    g_i = (1 - exp[-(sigma_rel,i / m)^n]) / (1 - exp[-(1 / m)^n])     (Weibull; g = 0 at sigma_rel = 0,
-                                                                         g = 1 at sigma_rel = 1)
+    g_i = (1 - exp[-(sigma_rel,i / lambda)^k]) / (1 - exp[-(1 / lambda)^k])   (Weibull; g = 0 at sigma_rel = 0,
+                                                                               g = 1 at sigma_rel = 1)
 
-sigma_rel is the stress field at the place of the pore; n and m come from a fit outside this
-program (config). The field is one YAML file of the folder
+sigma_rel is the stress field at the place of the pore; k (shape) and lambda (scale) come from a fit
+outside this program (config). The field is one YAML file of the folder
 stress_fields_dir (same format as the Fatigue_crack_labeler, see core/stress.py), selected by its
 file name (`stress`) – the same files in both programs give the same stress at the same place.
 Variables of the field: xi = x / length, zeta = z / thickness of the sample frame (0 = inner /
@@ -81,8 +81,8 @@ class PoreIndex(Evaluator):
         "stress": "stress field: file name in stress_fields_dir without .yaml",
         "pore_stress": "stress of a pore (part): centroid | area | max",
         "measuring_area": "A_Mess: frame (rectangle length x thickness) | sample_mask (detected sample pixels)",
-        "n": "Weibull exponent n of g (from the fit)",
-        "m": "Weibull scale m of g, as relative stress (from the fit)",
+        "k": "Weibull shape k of g (exponent, from the fit)",
+        "lambda": "Weibull scale lambda of g, as relative stress (from the fit)",
         "cracks_outer": "n_o: crack origins at the outer surface (tests)",
         "cracks_inner": "n_u: crack origins at the inner surface (tests)",
         "hardness_outer": "hardness at the outer surface in HBW (empty = not given; not used in the model yet)",
@@ -109,8 +109,8 @@ class PoreIndex(Evaluator):
         # HBW or None; optional, so that results of older runs (config_used.yaml without it) can be corrected
         self.hardness_outer = _hardness(getattr(self, "hardness_outer", None), "hardness_outer")
         self.hardness_inner = _hardness(getattr(self, "hardness_inner", None), "hardness_inner")
-        self.n, self.m = _positive(getattr(self, "n", None), "n"), _positive(getattr(self, "m", None), "m")
-        self.g_norm = -np.expm1(-(1.0 / self.m) ** self.n)     # 1 - exp[-(1/m)^n]: g = 1 at sigma_rel = 1
+        self.k, self.lam = _positive(getattr(self, "k", None), "k"), _positive(getattr(self, "lambda", None), "lambda")
+        self.g_norm = -np.expm1(-(1.0 / self.lam) ** self.k)  # 1 - exp[-(1/lambda)^k]: g = 1 at sigma_rel = 1
         total = self.cracks_outer + self.cracks_inner + 2
         self.w_outer = (self.cracks_outer + 1) / total
         self.w_inner = (self.cracks_inner + 1) / total
@@ -139,7 +139,7 @@ class PoreIndex(Evaluator):
 
         # the inputs first: what the values below were computed with
         per_image = {"stress_field": self.stress, "stress_unit": self.field.unit, "pore_stress": self.pore_stress,
-                     "measuring_area": self.measuring_area, "weibull_n": self.n, "weibull_m": self.m,
+                     "measuring_area": self.measuring_area, "weibull_k": self.k, "weibull_lambda": self.lam,
                      "cracks_outer": self.cracks_outer, "cracks_inner": self.cracks_inner,
                      "hardness_outer_hbw": _nan_if_none(self.hardness_outer),
                      "hardness_inner_hbw": _nan_if_none(self.hardness_inner)}
@@ -171,9 +171,9 @@ class PoreIndex(Evaluator):
         return self.field.evaluate(xi, zeta)
 
     def weight(self, sigma) -> np.ndarray:
-        """g of the relative stress (Weibull): (1 - exp[-(sigma/m)^n]) / (1 - exp[-(1/m)^n]);
+        """g of the relative stress (Weibull): (1 - exp[-(sigma/lambda)^k]) / (1 - exp[-(1/lambda)^k]);
         g(0) = 0, g(1) = 1, rising. The only place where g is defined."""
-        return -np.expm1(-(np.asarray(sigma, dtype=np.float64) / self.m) ** self.n) / self.g_norm
+        return -np.expm1(-(np.asarray(sigma, dtype=np.float64) / self.lam) ** self.k) / self.g_norm
 
     def _weighted_parts(self, part, part_area, xi, zeta, sigma, n_parts):
         """A g of every pore part for the selected pore_stress."""
@@ -232,7 +232,7 @@ def _ratio(numerator: float, area: int) -> float:
 
 
 def _positive(value, name: str) -> float:
-    """n / m of g: a positive number (required, from the fit)."""
+    """k / lambda of g: a positive number (required, from the fit)."""
     try:
         number = float(value)
     except (TypeError, ValueError):

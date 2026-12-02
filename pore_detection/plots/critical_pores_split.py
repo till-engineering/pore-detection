@@ -47,7 +47,7 @@ class CriticalPoresSplit(CriticalPores):
             self._sample(ax.figure.add_subplot(grid[1]), picture, pores, weighted, zeta)
         summary = self._draw_split(ax, weighted, pores["area_px2"].to_numpy(dtype=float), measuring,
                                    labels, zeta, RANK_AXIS)
-        ax.set_title(f"Critical pores for Π, area | stress ({len(weighted)} pores){summary}")
+        ax.set_title(f"Critical pores for π, area | stress ({len(weighted)} pores){summary}")
 
     def plot_id(self, ax, images, pores):
         weighted = pores[self._column(pores)].to_numpy(dtype=float)
@@ -57,7 +57,7 @@ class CriticalPoresSplit(CriticalPores):
         measuring = pores["image"].map(sample_area).to_numpy(dtype=float)
         summary = self._draw_split(ax, weighted, pores["area_px2"].to_numpy(dtype=float), measuring,
                                    labels, pores["zeta"].to_numpy(dtype=float), "image/pore")
-        ax.set_title(f"Critical pores for Π, area | stress – {len(images)} images, "
+        ax.set_title(f"Critical pores for π, area | stress – {len(images)} images, "
                      f"{len(weighted)} pores{summary}")
 
     def _draw_split(self, ax, weighted, area, measuring, labels, zeta, what) -> str:

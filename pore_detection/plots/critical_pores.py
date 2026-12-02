@@ -61,7 +61,7 @@ class CriticalPores(Plot):
             ax.set_subplotspec(grid[0])
             self._sample(ax.figure.add_subplot(grid[1]), picture, pores, weighted, zeta)
         summary = self._draw(ax, weighted, labels, zeta, RANK_AXIS)
-        ax.set_title(f"Critical pores for Π ({len(weighted)} pores){summary}")
+        ax.set_title(f"Critical pores for π ({len(weighted)} pores){summary}")
 
     def _sample(self, ax, picture, pores, weighted, zeta) -> None:
         """The straightened sample, the top pores numbered next to them with a thin line to the pore
@@ -127,7 +127,7 @@ class CriticalPores(Plot):
         short = {name: name.split("_")[-1] for name in images["image"]}
         labels = [f"{short.get(name, name)}/{int(i)}" for name, i in zip(pores["image"], pores["pore_id"])]
         summary = self._draw(ax, weighted, labels, pores["zeta"].to_numpy(dtype=float), "image/pore")
-        ax.set_title(f"Critical pores for Π – {len(images)} images, {len(weighted)} pores{summary}")
+        ax.set_title(f"Critical pores for π – {len(images)} images, {len(weighted)} pores{summary}")
 
     def _column(self, pores) -> str:
         if WEIGHTED not in pores.columns:

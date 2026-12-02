@@ -132,8 +132,8 @@ evaluation:                 # any number of independent modules
                             # (stress_fields/: bending = |2 zeta - 1|, pulsating = zeta)
     pore_stress: area       # stress of a pore: centroid | area (every pixel its own) | max
     measuring_area: frame   # A_Mess: frame (rectangle length x thickness) | sample_mask (detected sample)
-    n: 2                    # Weibull exponent n of g – start value, replace with the fit
-    m: 1                    # Weibull scale m of g (relative stress) – start value, replace with the fit
+    k: 2                    # Weibull shape k of g (exponent) – start value, replace with the fit
+    lambda: 1               # Weibull scale lambda of g (relative stress) – start value, replace with the fit
     cracks_outer: 0         # n_o: crack origins at the outer surface (tests); these four: defaults,
                             # entered per image in the launcher (tab Evaluations)
     cracks_inner: 0         # n_u: crack origins at the inner surface (tests)

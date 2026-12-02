@@ -1,7 +1,7 @@
 # Porenindex – Verbesserungsvorschläge
 
 > **Überholt (2026-12-01):** Die Vorschläge beziehen sich auf das alte Modell Φ_q = Σ A_i g_i^q / A_Mess.
-> Es ist durch Π_n,m mit Weibull-Gewicht g_i ersetzt (PLAN.md 7.6). Nur noch als Hintergrund.
+> Es ist durch π_k,λ mit Weibull-Gewicht g_i ersetzt (PLAN.md 7.6). Nur noch als Hintergrund.
 
 > Stand 2026-10-22 · Bezug: `pore_detection/evaluation/pore_index.py`, PLAN.md 7.6 (Porenkonzept).
 > Nur Vorschläge, nichts davon ist umgesetzt. Neue Varianten kommen als **neue Module** neben

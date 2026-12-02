@@ -84,7 +84,7 @@ def key_figures(row: dict) -> list[tuple[str, str]]:
         value = row.get(key)
         return None if value is None or (isinstance(value, float) and value != value) else value
     pore_index = number("pi")
-    third = (("Pore index Π", format_number(pore_index)) if pore_index is not None
+    third = (("Pore index π", format_number(pore_index)) if pore_index is not None
              else ("Pore area", format_number(number("pore_area_px2"), "px²")))
     um, sample = number("pixel_size_um"), number("sample_area_px2")
     area = (format_number(sample * um * um * 1e-6, "mm²") if um is not None and sample is not None
