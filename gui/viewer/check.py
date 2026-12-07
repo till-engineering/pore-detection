@@ -4,8 +4,9 @@ size and correct right there.
 Modes:
     score         the counted pore with the lowest U-Net score (pores.json unet_score) that is not checked
                   yet in the centre; every counted pore lying completely inside the patch counts as checked
-    contribution  as score, but the pores that make up the top 80 % of Σ A g (pores.json
-                  weighted_area_px2 of pore_index, as the plot critical_pores), largest first; the list is
+    contribution  the pores that make up the top 80 % of Σ A g (pores.json weighted_area_px2 of
+                  pore_index, as the plot critical_pores), largest first, each one in the centre in turn
+                  (other pores in the patch do not count as checked: patches may overlap); the list is
                   fixed when the window opens (a rejected pore drops out, drawn pores are not added)
     tiles         the image in tiles of the patch size, overlapping, serpentine; tiles without sample are skipped
 
@@ -103,6 +104,7 @@ class _PoreMode:
 
     order: list[int]                                    # pores in the order they are shown
     text: dict[int, str]                                # pore -> its value in the head ("score 0.123")
+    inside_checked: bool = True                         # pores completely inside the patch count as checked
     checked: set[int] = field(default_factory=set)
     history: list[tuple[int, int, int]] = field(default_factory=list)   # (top, left, centre pore)
     pos: int = -1
@@ -193,11 +195,11 @@ def _contribution_mode(table) -> _PoreMode | None:
     weighted = values[CONTRIBUTION_COLUMN].to_numpy(dtype=float)
     total = weighted.sum()
     if total <= 0:
-        return _PoreMode([], {})
+        return _PoreMode([], {}, inside_checked=False)
     share = weighted / total
     count = int(np.searchsorted(np.cumsum(share), CONTRIBUTION_SHARE - 1e-12)) + 1   # first to reach the share
     ids = values["pore_id"].astype(int).tolist()[:count]
-    return _PoreMode(ids, {i: f"rank {rank} · {100 * v:.1f} % of Σ A g"
+    return _PoreMode(ids, inside_checked=False, text={i: f"rank {rank} · {100 * v:.1f} % of Σ A g"
                            for rank, (i, v) in enumerate(zip(ids, share), 1)})
 
 
@@ -409,7 +411,8 @@ class CheckWindow(QDialog):
                 top, bottom, left, right = self.boxes.box(centre)
                 patch_top = (top + bottom) // 2 - self.size_px // 2
                 patch_left = (left + right) // 2 - self.size_px // 2
-                m.checked.update(int(i) for i in self.boxes.inside(patch_top, patch_left, self.size_px))
+                if m.inside_checked:            # score: the whole patch is looked at; contribution: one by one
+                    m.checked.update(int(i) for i in self.boxes.inside(patch_top, patch_left, self.size_px))
                 m.checked.add(centre)           # also when it is larger than the patch
                 m.history.append((patch_top, patch_left, centre))
                 m.pos = len(m.history) - 1

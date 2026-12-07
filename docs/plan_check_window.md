@@ -62,7 +62,8 @@ in fester Größe nacheinander ansehen und direkt darin korrigieren.
 
 ### Modus 1b – „Contribution to π“ (2026-12-07)
 
-- Wie Modus 1 (Pore in der Mitte, Rücktaste, „ganz im Ausschnitt = kontrolliert“), aber die Poren mit
+- Wie Modus 1 (Pore in der Mitte, Rücktaste), aber **jede Pore der Liste einzeln** in der Mitte: andere
+  Poren im Ausschnitt gelten nicht als kontrolliert (Ausschnitte dürfen sich überschneiden). Die Poren mit
   dem größten Beitrag A g (`weighted_area_px2` von `pore_index`, Rangfolge wie Plot `critical_pores`),
   größte zuerst, bis zusammen 80 % von Σ A g erreicht sind (fest im Code, `CONTRIBUTION_SHARE`).
 - Liste fest beim Öffnen des Fensters: eine verworfene Pore fällt heraus, eingezeichnete kommen nicht dazu.
