@@ -1,29 +1,68 @@
-"""Launcher tab "Evaluations": inputs of the evaluation modules for the next run.
+"""Launcher tab "Evaluations": evaluation modules and plots of the next run, their inputs and
+whether they run at all.
 
-Built from config.yaml, generically: every evaluation module with parameters gets a box, every
-parameter a field (number, list, yes/no, selection if the module declares `choices`). A new
-module appears here without any GUI code.
+Built from config.yaml, generically: every evaluation module and every plot of the config gets a box
+with an on/off switch at the top right and a field per parameter (number, list, yes/no, selection if
+the method declares `choices`). A new module or plot appears here without any GUI code.
 
-config.yaml stays the only source of the defaults and is never written. Only fields the user
-changed override the config for the next run (passed to run() like the paths, recorded in
-config_used.yaml); unchanged fields follow config.yaml, also when it changes while the launcher
-is open.
+config.yaml stays the only source of the defaults and is never written. Only what the user changed
+overrides the config for the next run (passed to run() like the paths, recorded in config_used.yaml):
+changed fields, and switched-off entries, which are left out of the run (each switch starts as the
+method says, Step.launcher_on: the less important ones are off) (the viewer then shows only
+the plots that ran). Unchanged fields follow config.yaml, also when it changes while the launcher is
+open; a different set of modules / plots / parameters builds the tab anew (everything on again).
 
 Parameters a module may set per image (Step.image_params, e.g. the test data of pore_index) get no
 field but a table with one row per image of the ID folder (image_inputs.py); they are passed as
-per_image of the module. With input.folders (parent folder of many IDs) the tables are hidden and
+per_image of the module. With "Folder mode" (parent folder of many IDs) the tables are hidden and
 every image gets the values of the config.
+
+A plot that needs a switched-off module (e.g. critical_pores without pore_index) is skipped by the
+run with a note in the log.
 """
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout,
+                               QWidget)
 
 from gui.launcher.image_inputs import ImageInputs
 from pore_detection import list_methods
 
 INT_RANGE = 1_000_000_000
+# config section -> (stage of list_methods, heading, text without entries)
+SECTIONS = {"evaluation": ("evaluation", "Evaluation modules", "No evaluation modules in the configuration."),
+            "plots": ("plots", "Plots", "No plots in the configuration.")}
+OFF_GRAY = "#adb5bd"
+
+
+class Switch(QAbstractButton):
+    """On/off switch (checkable): a rounded track with a knob, accent colour when on."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setChecked(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self) -> QSize:
+        return QSize(36, 20)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(1, 2, self.width() - 2, self.height() - 4)
+        color = self.palette().highlight().color() if self.isChecked() else QColor(OFF_GRAY)
+        if not self.isEnabled():
+            color.setAlpha(110)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
+        knob = track.height() - 4
+        x = track.right() - knob - 2 if self.isChecked() else track.left() + 2
+        painter.setBrush(QColor("white"))
+        painter.drawEllipse(QRectF(x, track.top() + 2, knob, knob))
 
 
 class _Field:
@@ -51,10 +90,10 @@ class _Field:
         elif self.kind in ("list", "text"):
             self.widget = QLineEdit()
             if self.kind == "list":
-                self.widget.setPlaceholderText("numbers, separated by commas")
+                self.widget.setPlaceholderText("Numbers, separated by commas")
             self.widget.textChanged.connect(on_change)
         else:                                       # nested values: only in config.yaml
-            self.widget = QLabel(f"{value!r} (change in the config)")
+            self.widget = QLabel(f"{value!r} (set in the configuration file)")
         self.set(value)
 
     def set_choices(self, choices: list[str]) -> None:
@@ -110,20 +149,39 @@ class _Field:
             return True
 
 
+class _Entry:
+    """Box of one evaluation module or plot of the config: switch, fields, per-image table."""
+
+    def __init__(self, section: str, index: int, name: str):
+        self.section, self.index, self.name = section, index, name
+        self.switch = Switch()
+        self.default_on = True                      # Step.launcher_on
+        self.title = QLabel()
+        self.body = QWidget()
+        self.fields: dict[str, _Field] = {}
+        self.labels: dict[str, QLabel] = {}
+        self.table: ImageInputs | None = None
+
+    @property
+    def on(self) -> bool:
+        return self.switch.isChecked()
+
+    @property
+    def path(self) -> str:
+        """Name in log and error messages, e.g. "plots.critical_pores"."""
+        return f"{self.section}.{self.name}"
+
+
 class EvaluationsTab(QWidget):
     changed = Signal()
 
     def __init__(self):
         super().__init__()
-        self._structure = None                      # (module name, parameter names) of the shown form
-        self._fields: dict[tuple[int, str], _Field] = {}
-        self._labels: dict[tuple[int, str], QLabel] = {}
-        self._names: dict[int, str] = {}
-        self._tables: dict[int, ImageInputs] = {}  # module index -> inputs per image
+        self._structure = None                      # per section: (name, parameter names) of the shown form
+        self._entries: list[_Entry] = []
         self._images: list[str] = []                # file names (with input.views: recordings) in the ID folder
-        self._folders = False                       # input.folders: no per-image tables
-        self._table_labels: dict[int, QLabel] = {}  # module index -> heading of its table
-        self.reset_button = QPushButton("Reset to config")
+        self._folders = False                       # "Folder mode": no per-image tables
+        self.reset_button = QPushButton("Reset to defaults")
         self.reset_button.clicked.connect(self.reset)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
@@ -142,139 +200,186 @@ class EvaluationsTab(QWidget):
     # --- filling ---
 
     def refresh(self, config: dict) -> None:
-        """Defaults from config.yaml; changed fields keep the user's value. A different set of
-        modules / parameters rebuilds the form."""
-        entries = config.get("evaluation") or []
-        structure = [(e["name"], tuple(k for k in e if k != "name")) for e in entries]
+        """Defaults from config.yaml; changed fields and switches keep the user's value. A different
+        set of modules / plots / parameters rebuilds the form."""
+        structure = _structure(config)
         if structure != self._structure:
-            self._build(entries)
+            self._build(config)
             self._structure = structure
             return
-        methods = {info.name: info for info in list_methods()["evaluation"]}
-        for index, entry in enumerate(entries):
-            info = methods.get(entry["name"])
-            for key, value in entry.items():
-                if (index, key) not in self._fields:    # name, per-image parameters
-                    continue
-                field = self._fields[(index, key)]
+        methods = _methods()
+        for entry in self._entries:
+            item = config[entry.section][entry.index]
+            info = methods[entry.section].get(entry.name)
+            for key, field in entry.fields.items():
                 was_changed = field.changed()
-                field.default = value
+                field.default = item[key]
                 if field.kind == "choice" and info and callable(info.choices.get(key)):
-                    field.set_choices(_choices(info, key, entry))     # e.g. new files in a folder
+                    field.set_choices(_choices(info, key, item))      # e.g. new files in a folder
                 if not was_changed:
-                    field.set(value)
+                    field.set(item[key])
         self._update_marks()
 
     def reset(self) -> None:
-        for field in self._fields.values():
-            field.set(field.default)
+        for entry in self._entries:
+            entry.switch.setChecked(entry.default_on)
+            for field in entry.fields.values():
+                field.set(field.default)
         self._update_marks()
 
-    def _build(self, entries: list[dict]) -> None:
+    def _build(self, config: dict) -> None:
         while self._form_layout.count():
             item = self._form_layout.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
-        self._fields.clear()
-        self._labels.clear()
-        self._names.clear()
-        self._tables.clear()
-        self._table_labels.clear()
-        methods = {info.name: info for info in list_methods()["evaluation"]}
-        shown = 0
-        for index, entry in enumerate(entries):
-            name = entry["name"]
-            self._names[index] = name
-            params = {k: v for k, v in entry.items() if k != "name"}
-            if not params:
-                continue
-            info = methods.get(name)
-            box = QGroupBox(f"{name} – {info.description}" if info else name)
-            form = QFormLayout(box)
-            per_image = [key for key in params if info and key in info.image_params]
-            for key, value in params.items():
-                if key in per_image or (info and key in info.config_only):
-                    continue
-                field = _Field(value, _choices(info, key, entry) if info else None, self._update_marks)
-                label = QLabel(key)
-                if info and key in info.params:
-                    label.setToolTip(info.params[key])
-                    field.widget.setToolTip(info.params[key])
-                self._fields[(index, key)] = field
-                self._labels[(index, key)] = label
-                form.addRow(label, field.widget)
-            if per_image:
-                table = ImageInputs(per_image, params, info.params)
-                table.set_images(self._images)
-                self._tables[index] = table
-                self._table_labels[index] = QLabel("Per image (empty = config):")
-                form.addRow(self._table_labels[index])
-                form.addRow(table)
-                table.setVisible(not self._folders)
-                self._table_labels[index].setVisible(not self._folders)
-            self._form_layout.addWidget(box)
-            shown += 1
-        if not shown:
-            self._form_layout.addWidget(QLabel("No evaluation module with inputs in the config."))
+        self._entries.clear()
+        methods = _methods()
+        for section, (_stage, heading, empty) in SECTIONS.items():
+            title = QLabel(heading)
+            font = QFont(title.font())
+            font.setBold(True)
+            font.setPointSizeF(font.pointSizeF() * 1.15)
+            title.setFont(font)
+            self._form_layout.addWidget(title)
+            items = config.get(section) or []
+            if not items:
+                self._form_layout.addWidget(QLabel(empty))
+            for index, item in enumerate(items):
+                self._form_layout.addWidget(self._build_entry(section, index, item, methods[section].get(item["name"])))
+            self._form_layout.addSpacing(10)
         self._form_layout.addStretch()
         self._update_marks()
 
+    def _build_entry(self, section: str, index: int, item: dict, info) -> QGroupBox:
+        entry = _Entry(section, index, item["name"])
+        entry.default_on = info.launcher_on if info else True
+        entry.switch.setChecked(entry.default_on)
+        box = QGroupBox()
+        if info and info.description:
+            box.setToolTip(info.description)
+        entry.title.setText(info.title if info else item["name"])
+        font = QFont(entry.title.font())
+        font.setBold(True)
+        entry.title.setFont(font)
+        entry.switch.setToolTip("Run this in the next run (off: left out of the run)")
+        entry.switch.toggled.connect(self._update_marks)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.addWidget(entry.title)
+        head.addStretch()
+        head.addWidget(entry.switch)
+        column = QVBoxLayout(box)
+        column.addLayout(head)
+
+        params = {k: v for k, v in item.items() if k != "name"}
+        per_image = [key for key in params if info and key in info.image_params]
+        form = QFormLayout(entry.body)
+        form.setContentsMargins(0, 4, 0, 0)
+        for key, value in params.items():
+            if key in per_image or (info and key in info.config_only):
+                continue
+            field = _Field(value, _choices(info, key, item) if info else None, self._update_marks)
+            label = QLabel(info.labels.get(key, key) if info else key)
+            if info and key in info.params:
+                label.setToolTip(info.params[key])
+                field.widget.setToolTip(info.params[key])
+            entry.fields[key] = field
+            entry.labels[key] = label
+            form.addRow(label, field.widget)
+        if per_image:
+            entry.table = ImageInputs(per_image, params, info.params, info.labels)
+            entry.table.set_images(self._images)
+            form.addRow(entry.table)
+            entry.table.setVisible(not self._folders)
+        if form.rowCount():
+            column.addWidget(entry.body)
+        self._entries.append(entry)
+        return box
+
     def _update_marks(self, *_) -> None:
-        changed = 0
-        for key, field in self._fields.items():
-            font = QFont(self._labels[key].font())
-            font.setBold(field.changed())
-            self._labels[key].setFont(font)
-            changed += field.changed()
-        self.hint.setText(
-            "Defaults from the config. Changed values (bold) apply to the next run only and are "
-            "recorded in config_used.yaml; the config file is not changed."
-            + (f"  ·  {changed} changed" if changed else ""))
-        self.reset_button.setEnabled(changed > 0)
+        changed = switched = 0
+        for entry in self._entries:
+            entry.body.setEnabled(entry.on)
+            entry.title.setStyleSheet("" if entry.on else f"color: {OFF_GRAY};")
+            switched += entry.on != entry.default_on
+            for key, field in entry.fields.items():
+                font = QFont(entry.labels[key].font())
+                font.setBold(field.changed())
+                entry.labels[key].setFont(font)
+                changed += field.changed()
+        parts = []
+        if changed:
+            parts.append(f"{changed} {'value' if changed == 1 else 'values'} changed")
+        if switched:
+            parts.append(f"{switched} {'switch' if switched == 1 else 'switches'} changed")
+        self.hint.setText("  ·  ".join(parts))
+        self.reset_button.setEnabled(bool(parts))
         self.changed.emit()
 
     def set_images(self, images: list[str]) -> None:
         """File names (with input.views: recording names) of the chosen ID folder (rows of the per-image tables)."""
         self._images = list(images)
-        for table in self._tables.values():
-            table.set_images(self._images)
+        for entry in self._entries:
+            if entry.table is not None:
+                entry.table.set_images(self._images)
 
     def set_folders(self, folders: bool) -> None:
-        """input.folders: hide the per-image tables (the run uses the config values for every image)."""
+        """"Folder mode": hide the per-image tables (the run uses the config values for every image)."""
         self._folders = folders
-        for index, table in self._tables.items():
-            table.setVisible(not folders)
-            self._table_labels[index].setVisible(not folders)
+        for entry in self._entries:
+            if entry.table is not None:
+                entry.table.setVisible(not folders)
 
     # --- run ---
 
     def apply(self, config: dict) -> tuple[dict, list[str]]:
-        """config (dict of config.yaml) with the changed values; texts of the changes for the log.
-        Raises ValueError if an input is not valid."""
-        entries = config.get("evaluation") or []
-        if [(e["name"], tuple(k for k in e if k != "name")) for e in entries] != self._structure:
-            self.refresh(config)            # config.yaml has other modules now: nothing changed yet
+        """config (dict of config.yaml) with the changed values and without the switched-off entries;
+        texts of the changes for the log. Raises ValueError if an input is not valid."""
+        if _structure(config) != self._structure:
+            self.refresh(config)            # config.yaml has other modules / plots now: nothing changed yet
             return config, []
         changes = []
-        for (index, key), field in self._fields.items():
-            if not field.changed():
+        kept: dict[str, list[dict]] = {section: [] for section in SECTIONS}
+        for entry in self._entries:
+            item = config[entry.section][entry.index]
+            if not entry.on:
+                changes.append(f"{entry.path}: switched off")
                 continue
-            try:
-                value = field.value()
-            except ValueError as error:
-                raise ValueError(f"{self._names[index]}.{key}: {error}") from None
-            entries[index][key] = value
-            changes.append(f"{self._names[index]}.{key} = {value!r} (config.yaml: {field.default!r})")
-        for index, table in ({} if self._folders else self._tables).items():
-            try:
-                per_image = table.per_image()
-            except ValueError as error:
-                raise ValueError(f"{self._names[index]}: {error}") from None
-            if per_image:
-                entries[index]["per_image"] = per_image
-            changes.append(f"{self._names[index]}: inputs for {len(per_image)} of {len(table.images)} images"
-                           + (" (others: config)" if len(per_image) < len(table.images) else ""))
+            for key, field in entry.fields.items():
+                if not field.changed():
+                    continue
+                try:
+                    value = field.value()
+                except ValueError as error:
+                    raise ValueError(f"{entry.path}.{key}: {error}") from None
+                item[key] = value
+                changes.append(f"{entry.path}.{key} = {value!r} (config.yaml: {field.default!r})")
+            if entry.table is not None and not self._folders:
+                try:
+                    per_image = entry.table.per_image()
+                except ValueError as error:
+                    raise ValueError(f"{entry.path}: {error}") from None
+                if per_image:
+                    item["per_image"] = per_image
+                changes.append(f"{entry.path}: inputs for {len(per_image)} of {len(entry.table.images)} images"
+                               + (" (others: config)" if len(per_image) < len(entry.table.images) else ""))
+            kept[entry.section].append(item)
+        for section, items in kept.items():
+            if section in config:
+                config[section] = items
         return config, changes
+
+
+def _methods() -> dict[str, dict]:
+    """Per config section: method name -> MethodInfo."""
+    methods = list_methods()
+    return {section: {info.name: info for info in methods[stage]} for section, (stage, _h, _e) in SECTIONS.items()}
+
+
+def _structure(config: dict) -> tuple:
+    """What the form is built from: per section the names and parameter names of the entries."""
+    return tuple(tuple((item["name"], tuple(k for k in item if k != "name")) for item in config.get(section) or [])
+                 for section in SECTIONS)
 
 
 def _choices(info, key: str, entry: dict) -> list[str] | None:

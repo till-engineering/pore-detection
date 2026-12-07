@@ -1,6 +1,6 @@
 # Interfaces
 
-> Binding specification of all data passed between modules. Interface version: 0.17 (draft)
+> Binding specification of all data passed between modules. Interface version: 0.18 (draft)
 >
 > Rule: a module only receives and returns the types defined here. If a new method needs
 > data that is not defined here, this document and `core/types.py` are changed first.
@@ -38,6 +38,9 @@
 > mask steps always get the bool mask, and writes the mean score of every
 > counted pore to `pores.json` under `score_column` (U-Net: `unet_score`). `Detector.detect_mask()` for
 > tools that call a detector directly.
+> Changes 0.17 → 0.18: optional `Step.title` (display name) and `Step.labels` (parameter -> display label),
+> both for the launcher only; `MethodInfo.title` / `labels` fall back to the name ("pore_index" -> "Pore index").
+> Optional `Step.launcher_on` (default True): the launcher's switch of an evaluation module / plot is on at start.
 
 ---
 
@@ -200,6 +203,9 @@ class Step:
     params: dict[str, str]    # parameter name -> description (for list_methods)
     choices: dict[str, list[str]]   # optional: parameter -> allowed values (launcher selection)
     image_params: set[str]    # optional: parameters that may differ per image (launcher: table per image)
+    title: str                # optional: display name in the launcher (default: from name)
+    labels: dict[str, str]    # optional: parameter -> display label in the launcher (default: from name)
+    launcher_on: bool         # optional: launcher switch on at start (default True)
     tileable: bool            # local operation, may run on tiles
     tile_overlap_px: int      # required border around each tile
     def __init__(self, **params): ...   # params exactly as in config.yaml

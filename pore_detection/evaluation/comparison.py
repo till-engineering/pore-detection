@@ -24,6 +24,8 @@ class Comparison(Evaluator):
     """Original | original with the counted pores in red, side by side -> comparison.jpg."""
 
     params = {}
+    title = "Comparison image"
+    launcher_on = False     # launcher: switched off by default (less important)
 
     def evaluate(self, ctx, pores):
         original = ctx.original

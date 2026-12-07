@@ -33,6 +33,8 @@ MEASURING = ("sample_area_outer_px2", "sample_area_inner_px2")
 class CriticalPoresSplit(CriticalPores):
     """Pareto of A g as critical_pores, every bar split in log space into area and stress share."""
 
+    title = "Critical pores, area | stress (π)"
+    launcher_on = False     # launcher: switched off by default (less important)
     columns = list(MEASURING)
     pore_columns = ["pore_id", "zeta", "area_px2"]
 

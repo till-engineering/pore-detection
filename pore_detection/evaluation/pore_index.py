@@ -32,7 +32,9 @@ sigma_rel is defined in one place only (PoreIndex.stress_at), g as well (PoreInd
 "Porenkonzept") is an input that is recorded but not used in the model yet.
 
 Per pore also its contribution A g (weighted_area_px2, both zones, selected pore_stress) – the
-sum over the pores is the numerator of pi. Image stress_field.tif: the field over the sample
+sum over the pores is the numerator of pi. And its contribution to pi_eff (pi_eff_contribution,
+w_zone A g / A_Mess,zone of every part, summed over both zones – a pore across the zone boundary
+gets the weight of each zone for its part there; the sum over the pores is pi_eff). Image stress_field.tif: the field over the sample
 rectangle (float32, row 0 = outer edge, column 0 = left edge; the viewer shows it as a layer).
 
 Values per image only (no values over the ID yet). Areas cancel in pi: px and µm give the same.
@@ -95,6 +97,12 @@ class PoreIndex(Evaluator):
     # the folder is fixed per setup: config.yaml only, the launcher offers its files under `stress`
     config_only = {"stress_fields_dir", "measuring_area"}
     excel_sheet = "Stress"
+    title = "Pore index"
+    labels = {"stress_fields_dir": "Stress field folder", "stress": "Stress field",
+              "pore_stress": "Pore stress", "measuring_area": "Measuring area",
+              "k": "Weibull shape k", "lambda": "Weibull scale λ",
+              "cracks_outer": "Crack origins, outer", "cracks_inner": "Crack origins, inner",
+              "hardness_outer": "Hardness, outer (HBW)", "hardness_inner": "Hardness, inner (HBW)"}
     excel_hidden = {"sample_area_outer_px2", "sample_area_inner_px2"}
 
     def __init__(self, **params):
@@ -158,9 +166,12 @@ class PoreIndex(Evaluator):
         pore_max = np.full(pores.count, -np.inf)
         np.maximum.at(pore_max, index, sigma)
         # + its contribution A g to pi (both zones, selected pore_stress): which pores matter
+        # + its contribution to pi_eff: every part with the weight and measuring area of its own zone
+        eff = (_per_area(weighted[1::2], self.w_outer, area_outer)
+               + _per_area(weighted[0::2], self.w_inner, area_inner))
         per_pore = pores.properties[["pore_id"]].assign(
             xi=pore_xi, zeta=pore_zeta, stress_centroid=self.stress_at(pore_xi, pore_zeta), stress_max=pore_max,
-            weighted_area_px2=weighted[0::2] + weighted[1::2])
+            weighted_area_px2=weighted[0::2] + weighted[1::2], pi_eff_contribution=eff)
         return EvaluationResult(per_image=per_image, per_pore=per_pore,
                                 images={"stress_field": self._field_map(frame)})
 
@@ -229,6 +240,14 @@ class PoreIndex(Evaluator):
 
 def _ratio(numerator: float, area: int) -> float:
     return numerator / area if area > 0 else float("nan")
+
+
+def _per_area(weighted: np.ndarray, weight: float, area: float) -> np.ndarray:
+    """w A g / A_Mess of the pore parts of one zone; NaN for a part in a zone without measuring area
+    (as pi_eff then), 0 for no part there."""
+    if area > 0:
+        return weighted * (weight / area)
+    return np.where(weighted > 0, np.nan, 0.0)
 
 
 def _positive(value, name: str) -> float:

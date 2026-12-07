@@ -32,6 +32,7 @@ class PoreAreas(Plot):
     """Histogram of the pore areas (log classes) with density curve, D50, D90 and mean (as in V2)."""
 
     params = {}
+    launcher_on = False     # launcher: switched off by default (less important)
     pore_columns = ["area_px2"]
     variant = "normalized"
 

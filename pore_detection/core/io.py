@@ -18,7 +18,7 @@ def image_id_of(folder: Path) -> str:
 
 
 def find_id_folders(parent: Path, output_dir: Path) -> list[Path]:
-    """ID folders of a parent folder (input.folders): its direct subfolders, natural order.
+    """ID folders of a parent folder (launcher: whole folder): its direct subfolders, natural order.
 
     Left out: the output folder (it may lie inside the parent folder) and every <ID>_results folder."""
     output_dir = Path(output_dir).resolve()

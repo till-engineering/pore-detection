@@ -1,5 +1,5 @@
-"""Run: process the images of one ID folder one by one through all stages (with input.folders:
-every ID folder of a parent folder, one after another, each as a run of its own).
+"""Run: process the images of one ID folder one by one through all stages (with folders=True, set by
+the launcher: every ID folder of a parent folder, one after another, each as a run of its own).
 
 Per image: load -> sample (ROI, scale, sample frame) -> crop to the bounding box of the sample -> gray -> filters /
 detector / mask steps (tileable steps on tiles in parallel threads) -> labeling -> label steps
@@ -55,7 +55,7 @@ class RunResult:
     succeeded: int
     failed: int
     errors: list[ImageError]
-    results_dir: Path           # <ID>_results; with input.folders the output folder
+    results_dir: Path           # <ID>_results; with folders=True the output folder
     duration_s: float
     cancelled: bool
     device: str                 # "cuda" or "cpu"
@@ -109,9 +109,10 @@ class _Done:
 
 
 def run(config: Config, input_path=None, output_dir=None,
-        progress: Progress | None = None, cancel: Event | None = None) -> RunResult:
-    """Process all images of one ID folder; with input.folders every ID folder of the parent folder,
-    each into its own <ID>_results as a run of its own. Paths: None = value from the config.
+        progress: Progress | None = None, cancel: Event | None = None, folders: bool = False) -> RunResult:
+    """Process all images of one ID folder; with folders=True (launcher only) every ID folder of the
+    parent folder input_path, each into its own <ID>_results as a run of its own. Paths: None = value
+    from the config.
 
     Parent folder: folders without images are skipped, an ID that fails is logged and the next one
     follows; RunAborted (affects all IDs) stops the whole run. The result counts the images of all
@@ -131,7 +132,7 @@ def run(config: Config, input_path=None, output_dir=None,
     device = select_device(config.runtime.device, gpu_wanted)
     gpu = tiling.Gpu(config.runtime.gpu_memory_fraction, config.runtime.tile_batch_size) if device == "cuda" else None
     threads = os.cpu_count() if config.runtime.threads == "auto" else config.runtime.threads
-    if not config.input.folders:
+    if not folders:
         return _run_id(config, steps, input_dir, output_dir, device, gpu, threads, progress, cancel, start)
 
     folders = []

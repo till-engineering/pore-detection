@@ -31,6 +31,9 @@ class Step:
     tile_overlap_px: int = 0        # required border around each tile
     image_params: set[str] = set()  # parameters that may differ per image (entered per image in the launcher)
     config_only: set[str] = set()   # parameters set in config.yaml only (the launcher shows no field)
+    title: str = ""                 # display name in the launcher ("" = name, e.g. "pore_index" -> "Pore index")
+    labels: dict[str, str] = {}     # parameter name -> display label in the launcher (missing: from the name)
+    launcher_on: bool = True        # launcher: switch of an evaluation module / plot on by default
 
     def __init__(self, **params):
         """Parameters exactly as in config.yaml; each one becomes an attribute (self.sigma_px).

@@ -32,6 +32,7 @@ class FramePicture(Evaluator):
     """Sample with frame (axes, rectangle) and dimensioned length / thickness -> frame_picture.jpg."""
 
     params = {}
+    launcher_on = False     # launcher: switched off by default (less important)
 
     def evaluate(self, ctx, pores):
         frame = ctx.frame

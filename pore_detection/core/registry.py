@@ -48,6 +48,9 @@ class MethodInfo:
                                     # function of the module's config entry giving them (e.g. files of a folder)
     image_params: set[str]      # parameters that may differ per image
     config_only: set[str]       # parameters set in config.yaml only (no field in the launcher)
+    title: str                  # display name (Step.title, else from the name)
+    labels: dict[str, str]      # parameter name -> display label (Step.labels, else from the name)
+    launcher_on: bool           # launcher: switched on by default (Step.launcher_on)
 
 
 def register(name: str):
@@ -103,6 +106,12 @@ def create(stage: str, entry: Config) -> Step:
     return cls(**params)
 
 
+def display_name(key: str) -> str:
+    """Readable form of a method or parameter name: "stress_fields_dir" -> "Stress fields dir"."""
+    text = key.replace("_", " ").strip()
+    return text[:1].upper() + text[1:]
+
+
 def list_methods() -> dict[str, list[MethodInfo]]:
     """All registered methods per stage."""
     discover()
@@ -119,6 +128,9 @@ def list_methods() -> dict[str, list[MethodInfo]]:
                 choices={key: values if callable(values) else list(values) for key, values in cls.choices.items()},
                 image_params=set(cls.image_params),
                 config_only=set(cls.config_only),
+                title=cls.title or display_name(name),
+                labels={key: cls.labels.get(key) or display_name(key) for key in cls.params},
+                launcher_on=cls.launcher_on,
             )
             for name, cls in sorted(methods.items())
         ]

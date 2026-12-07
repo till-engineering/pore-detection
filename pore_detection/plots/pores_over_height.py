@@ -24,6 +24,7 @@ class PoresOverHeight(Plot):
     """Stress at the pore centroid over the relative height, marker size = pore area."""
 
     params = {}
+    launcher_on = False     # launcher: switched off by default (less important)
     pore_columns = ["zeta", "stress_centroid", "area_px2"]
 
     def plot(self, ax, image, pores):

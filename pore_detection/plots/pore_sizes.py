@@ -21,6 +21,7 @@ class PoreSizes(Plot):
     """Histogram of the equivalent pore diameters."""
 
     params = {}
+    launcher_on = False     # launcher: switched off by default (less important)
     pore_columns = ["area_px2"]
 
     def plot(self, ax, image, pores):

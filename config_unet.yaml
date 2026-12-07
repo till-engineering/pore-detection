@@ -24,8 +24,6 @@ runtime:
 
 input:
   path: test_images/193193  # ID folder (folder name = ID), images directly inside
-  folders: false            # false = path is one ID folder | true = path is a parent folder, every subfolder
-                            # an ID folder (each into its own <ID>_results; output.dir and *_results left out)
   extensions: [.tif, .tiff, .png, .jpg, .jpeg, .bmp]
   gray_weights: [0.299, 0.587, 0.114]   # R, G, B weights for the gray working image
   views: null              # null = one image per recording; or two views of one recording, files <recording>_<view>:
@@ -139,6 +137,8 @@ plots:                      # any number; PNG per image in <image folder>/plots/
                             # second view "normalized" (share in %), switch in the viewer
   - name: pores_over_height # stress at each pore over its relative height (needs pore_index)
   - name: critical_pores    # Pareto: pores sorted by their contribution A g to pi (needs pore_index)
+    top: 20                 # pores shown as bars
+  - name: critical_pores_eff  # same Pareto for pi_eff: contribution w A g / A_Mess of the zone (needs pore_index)
     top: 20                 # pores shown as bars
   - name: critical_pores_split  # same Pareto, each bar split in log space: area | stress, zone = frame
     top: 20                 # pores shown as bars

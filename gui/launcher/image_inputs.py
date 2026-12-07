@@ -4,7 +4,7 @@ A compact, scrollable table: one row per image of the ID folder, one column per 
 starts empty for every folder; an empty field = the value of config.yaml. In front of every image:
 green tick = all fields filled, yellow dot = some filled, nothing = none.
 
-"Same values for all images": one row above the list applies to every image (the list is greyed
+"Apply for all" (on by default): one row above the list applies to every image (the list is greyed
 out); unticking copies its filled fields into every row, so only the exceptions are changed then
 (an empty common field leaves the values of the images as they were).
 """
@@ -22,11 +22,12 @@ MARK, NAME = 0, 1               # first columns, the parameters follow
 class ImageInputs(QWidget):
     changed = Signal()
 
-    def __init__(self, params: list[str], defaults: dict, tooltips: dict[str, str]):
+    def __init__(self, params: list[str], defaults: dict, tooltips: dict[str, str], labels: dict[str, str]):
         super().__init__()
         self.params, self.defaults = params, defaults
+        self.labels = [labels.get(param, param) for param in params]     # column headings
         self.images: list[str] = []
-        self.same = QCheckBox("Same values for all images")
+        self.same = QCheckBox("Apply for all")
         self.same.toggled.connect(self._same_toggled)
         self.common = self._table(1)
         self.common.setItem(0, NAME, _fixed("All images"))
@@ -45,11 +46,11 @@ class ImageInputs(QWidget):
         layout.addWidget(self.common)
         layout.addWidget(self.list)
         self._fit_names()
-        self._update_marks()
+        self.same.setChecked(True)                  # default: one row for all images (shows it, greys the list)
 
     def _table(self, rows: int) -> QTableWidget:
         table = QTableWidget(rows, 2 + len(self.params))
-        table.setHorizontalHeaderLabels(["", "Image", *self.params])
+        table.setHorizontalHeaderLabels(["", "Image", *self.labels])
         table.verticalHeader().setVisible(False)
         table.verticalHeader().setDefaultSectionSize(22)
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -152,7 +153,7 @@ def _value(text: str, default):
         try:
             return int(text)
         except ValueError:
-            raise ValueError(f"'{text}' is not a whole number") from None
+            raise ValueError(f"'{text}' is not an integer") from None
     try:
         return float(text)
     except ValueError:

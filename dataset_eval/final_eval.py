@@ -196,7 +196,7 @@ def method_config(path: Path, keep: set[str]) -> tuple[Config, list[str]]:
     """The config of a method as it is evaluated, and what was removed from it."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     removed = []
-    data["input"] = {**data["input"], "folders": False, "views": None}
+    data["input"] = {**data["input"], "views": None}
     data["sample"] = {"roi": {"name": "full_image"}, "scale": {"name": "fixed_scale", "um_per_px": None},
                       "frame": {"name": "none"}}         # always (not listed as removed)
     if data["detection"]["name"] == "unet" and data.get("preprocessing"):

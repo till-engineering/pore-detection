@@ -1,4 +1,5 @@
-"""Command line: python main.py – all settings come from the one config*.yaml in the project folder."""
+"""Command line: python main.py – all settings come from the one config*.yaml in the project folder.
+Always one ID folder (input.path); a parent folder of many IDs only in the launcher."""
 
 import sys
 
@@ -20,8 +21,6 @@ def main() -> int:
         nonlocal bar
         if bar is None:
             bar = tqdm(total=total, unit="image")
-        elif bar.total != total:            # input.folders: the next ID folder
-            bar.reset(total=total)
         bar.n = index
         bar.set_description(f"{name} {stage}" if name else stage)
         bar.refresh()

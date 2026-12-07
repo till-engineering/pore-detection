@@ -29,8 +29,9 @@ cd E:\Arbeit\Pore_Detection
 
 ## Viele IDs auf einmal (Überordner)
 
-In der Config `input.folders: true` setzen und `input.path` (bzw. im Launcher das Eingabefeld) auf
-einen Überordner zeigen lassen, in dem die ID-Ordner liegen:
+Nur im Launcher: Haken **„Folder mode“** setzen (beim Start immer aus, steht
+nicht in der Config) und das Eingabefeld auf einen Überordner zeigen lassen, in dem die ID-Ordner
+liegen. Die Kommandozeile (`main.py`) liest immer genau einen ID-Ordner ein.
 
 ```
 <Überordner>/
@@ -44,13 +45,13 @@ einzelnen Lauf in `<output.dir>/<ID>_results/`. Ordner ohne Bilder, `output.dir`
 Scheitert eine ID, steht das im Log und es geht mit der nächsten weiter; „Cancel“ hört nach dem
 aktuellen Bild auf, die restlichen IDs bleiben unangetastet. Die Eingaben pro Bild (Reiter
 „Evaluations“) sind dann ausgeblendet, alle Bilder bekommen die Werte der Config. Nach dem Lauf
-öffnet der Viewer (Haken „Open viewer after the run“ bzw. Knopf „Open viewer“) die `<ID>_results`
+öffnet der Viewer (Haken „Open viewer“ bzw. gleichnamiger Knopf) die `<ID>_results`
 aller IDs dieses Laufs. Später mit **„Open results…“** den Ausgabeordner wählen: Der Viewer öffnet alle
 `<ID>_results`-Ordner darin (Reihenfolge wie beim Lauf) und blättert mit ‹ › durch die Bilder aller
 IDs hintereinander, auch über ID-Grenzen hinweg vorgeladen. Im Kopf steht die ID des gezeigten
 Bildes; Errors, ID values, Settings und Korrekturen gehören immer zu dieser ID (Korrekturen landen
 in deren `<ID>_results`). Wird statt des Ausgabeordners ein einzelner `<ID>_results`-Ordner gewählt,
-öffnet nur dieser. Ohne `input.folders` erwartet der Knopf wie bisher einen `<ID>_results`-Ordner.
+öffnet nur dieser. Ohne den Haken erwartet der Knopf wie bisher einen `<ID>_results`-Ordner.
 Der Knopf öffnet auch Ergebnisse früherer Läufe.
 
 Jedes Skript zeigt mit `--help` seine Optionen. Häufige:
@@ -62,8 +63,8 @@ Jedes Skript zeigt mit `--help` seine Optionen. Häufige:
 Das Programm nimmt die **eine** `config*.yaml` im Hauptordner. Zum Wechseln die aktuelle nach
 `configs/` zurückschieben und die gewünschte von dort in den Hauptordner ziehen, z. B.
 `configs/config.yaml` (Standard) oder `configs/config_unet.yaml`. Keine oder mehr als eine
-`config*.yaml` im Hauptordner = Fehler mit den gefundenen Namen. Der Launcher zeigt die aktive
-Config im Reiter „Config (<name>)“ und im Log, `main.py` im Terminal.
+`config*.yaml` im Hauptordner = Fehler mit den gefundenen Namen. Der Launcher zeigt den Namen der aktiven
+Config im Log (ihren Inhalt im Reiter „Config“), `main.py` im Terminal.
 
 Jede Variante ist eine vollständige Pipeline, in der nur Vorverarbeitung, Detektion und
 Porenschritte geändert sind. Zum Vergleichen die finale Evaluation laufen lassen (unten).

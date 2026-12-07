@@ -288,7 +288,7 @@ class GaussFilter(Filter):
 
 ```yaml
 runtime:        # device, gpu_memory_fraction, tile_size, tile_batch_size, threads, prefetch
-input:          # path (ID-Ordner bzw. Überordner), folders, extensions, gray_weights, views
+input:          # path (ID-Ordner), extensions, gray_weights, views
 sample:         # roi · scale · frame: je genau ein Verfahren
 preprocessing:  # Kette von Vorfiltern (Graustufen)
 detection:      # genau ein Verfahren
@@ -304,14 +304,15 @@ gui:            # Darstellung
 ```python
 load_config() -> Config     # liest immer config.yaml im Projektordner, Zugriff per Attribut
 list_methods() -> dict[stage, list[MethodInfo]]
-run(config, input_path=None, output_dir=None, progress=None, cancel=None) -> RunResult
+run(config, input_path=None, output_dir=None, progress=None, cancel=None, folders=False) -> RunResult
 ```
 
 - `input_path` / `output_dir`: `None` = Wert aus der Config (CLI), sonst vom Launcher gewählt
 - `progress`: Callback (Bild x von n, aktuelle Stufe) – CLI zeigt `tqdm`, Launcher einen Balken
 - `cancel`: Event zum Abbrechen; wirkt **zwischen** Bildern
 - `RunResult`: Anzahl erfolgreich / fehlgeschlagen, Liste der Fehler, Ausgabeordner, Laufzeit
-- `input.folders: true`: `input_path` ist ein Überordner, jeder Unterordner ein ID-Ordner und ein Lauf für
+- `folders=True` (nur der Launcher, Haken „Folder mode“; seit 2026-12-07 nicht mehr `input.folders` in der
+  Config, die Kommandozeile liest immer einen ID-Ordner): `input_path` ist ein Überordner, jeder Unterordner ein ID-Ordner und ein Lauf für
   sich (`<ID>_results/` wie sonst; leere Ordner, `output.dir` und `*_results` übersprungen). Eine
   gescheiterte ID wird geloggt, die nächste folgt; `RunResult` zählt alle Bilder, `results_dir` = Ausgabeordner,
   `id_results` = die geschriebenen `<ID>_results/` in Laufreihenfolge (ohne Überordner: nur der eine)
@@ -424,9 +425,10 @@ anzupassen**.
 - Lauf starten / abbrechen, Fortschrittsbalken, Log inkl. fehlgeschlagener Bilder
 - Pipeline läuft in einem Hintergrund-Thread
 - Nach Abschluss: Viewer mit `<ID>_results/` öffnen (gibt Ergebnisordner + `gui`-Einstellungen mit).
-  Checkbox „Open viewer after the run“ (an = öffnet automatisch), zusätzlich Knopf „Open viewer“
+  Checkbox „Open viewer“ (an = öffnet nach dem Lauf automatisch), zusätzlich Knopf „Open viewer“
 - Knopf „Open results…“: Viewer auf einem bestehenden `<ID>_results/` (Ordnerdialog), auch für frühere Läufe
-- `input.folders: true`: Eingabe = Überordner, Tabellen pro Bild ausgeblendet, nach dem Lauf Viewer auf
+- Haken „Folder mode“ neben der Checkbox „Open viewer“ (beim Start aus):
+  Eingabe = Überordner, Tabellen pro Bild ausgeblendet, nach dem Lauf Viewer auf
   den `<ID>_results/` aller IDs des Laufs (`RunResult.id_results`). „Open results…“ fragt dann nach dem Ausgabeordner und öffnet **alle** `<ID>_results/` darin in einem
   Viewer: ‹ › blättert durch die Bilder aller IDs hintereinander (wie der Lauf durch die ID-Ordner),
   Kopf, Errors, ID values, Settings und Korrekturen gehören zur ID des gezeigten Bildes
@@ -733,11 +735,20 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
 
 - Eingaben der Auswertungsmodule (z. B. `pore_index`: n_o, n_u, `pore_stress`, k, λ) im
   Launcher, Reiter „Evaluations“ (`gui/launcher/evaluations.py`).
+- **An/aus pro Modul und Plot** (2026-12-07): jedes Auswertemodul und jeder Plot der Config hat einen
+  eigenen Kasten mit Schalter oben rechts und seinen einstellbaren Parametern (Plots:
+  z. B. `top`). Aus = für den nächsten Lauf aus der Config-Kopie entfernt (Log: „switched off“,
+  `config_used.yaml` ohne den Eintrag, Viewer zeigt nur die gelaufenen Plots). Ein Plot, dessen Modul
+  aus ist, wird vom Lauf übersprungen (Log). Anzeigenamen: optionale `Step.title` / `Step.labels`
+  (Schnittstelle 0.18). Startzustand der Schalter: `Step.launcher_on` (Standard an); aus sind die
+  weniger wichtigen: `comparison`, `frame_picture`, `pore_areas`, `pores_over_height`,
+  `critical_pores_split`, `pore_sizes` (an: `porosity`, `pore_index`, `critical_pores`, `critical_pores_eff`).
+  „Reset to defaults“ stellt auch die Schalter auf diesen Startzustand.
 - **Generisch:** aus den Auswertungsmodulen in `config.yaml` gebaut – Zahl → Zahlenfeld, Liste von
   Zahlen → Textfeld „1, 1.5, 2“, ja/nein → Checkbox, Text mit `choices` des Moduls → Auswahl.
   Neues Modul erscheint ohne GUI-Code. Neues optionales Attribut `Step.choices` (Schnittstelle 0.8).
 - **config.yaml = Standardwerte**, wird nie geschrieben. Nur **geänderte** Felder (fett) gelten
-  für den nächsten Lauf; „Reset to config.yaml“ setzt zurück. Unveränderte Felder folgen
+  für den nächsten Lauf; „Reset to defaults“ setzt zurück. Unveränderte Felder folgen
   `config.yaml`, auch wenn sie sich bei offenem Launcher ändert.
 - Beim Start stehen die Änderungen im Log; der Lauf speichert sie in `config_used.yaml`.
 - Ungültige Eingabe (z. B. Buchstabe in der q-Liste) → Lauf startet nicht, Meldung.
@@ -746,7 +757,7 @@ Auswertungsmodul `evaluation/pore_index.py` (Stufe `evaluation`, braucht das Pro
   scrollbare **Tabelle im Kasten des Moduls**: eine Zeile pro Bild des ID-Ordners (nur die
   Dateinamen werden gelesen). Startet bei jedem Ordner **leer**; leeres Feld = Wert aus `config.yaml`.
   Vor dem Bild: **grüner Haken** = alle Felder gefüllt, **gelber Kreis** = teilweise, nichts = leer.
-  Checkbox **„Same values for all images“**: eine Zeile für alle (Liste ausgegraut); Haken weg →
+  Checkbox **„Apply for all“**: eine Zeile für alle (Liste ausgegraut); Haken weg →
   die gemeinsamen Werte stehen in jeder Zeile (nur Ausnahmen ändern). Start auch mit leeren Zeilen
   erlaubt (Log: „inputs for x of y images“). Die Werte gehen als `per_image` an den Lauf, stehen in
   `config_used.yaml` und pro Bild in `images.json` / Excel; Korrekturen im Viewer nutzen dieselben.

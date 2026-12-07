@@ -2,16 +2,19 @@
 size and correct right there.
 
 Modes:
-    score   the counted pore with the lowest U-Net score (pores.json unet_score) that is not checked yet
-            in the centre; every counted pore lying completely inside the patch counts as checked
-    tiles   the image in tiles of the patch size, overlapping, serpentine; tiles without sample are skipped
+    score         the counted pore with the lowest U-Net score (pores.json unet_score) that is not checked
+                  yet in the centre; every counted pore lying completely inside the patch counts as checked
+    contribution  as score, but the pores that make up the top 80 % of Σ A g (pores.json
+                  weighted_area_px2 of pore_index, as the plot critical_pores), largest first; the list is
+                  fixed when the window opens (a rejected pore drops out, drawn pores are not added)
+    tiles         the image in tiles of the patch size, overlapping, serpentine; tiles without sample are skipped
 
 Modal. Corrections go through a correction session of its own (same pore_detection.Corrections as the
 viewer), not live into the viewer: after closing, the viewer loads the image again. What is checked is
 kept only while the window is open, separately per mode. No zoom: the patch is always shown whole;
 at the image border it is filled with gray, so the pore stays in the centre.
 
-Keys: → / Space next, ← back, Backspace rejects the centre pore (score mode), Delete rejects every
+Keys: → / Space next, ← back, Backspace rejects the centre pore (score / contribution mode), Delete rejects every
 counted pore lying completely inside the patch, Ctrl+Z undo, Esc tool off.
 """
 
@@ -31,6 +34,8 @@ from .image_view import ImageView
 from .render import outline, to_pixmap
 
 SCORE_COLUMN = "unet_score"     # Detector.score_column of the U-Net
+CONTRIBUTION_COLUMN = "weighted_area_px2"   # contribution A g of a pore to pi (pore_index)
+CONTRIBUTION_SHARE = 0.8        # contribution mode: the largest pores up to this share of Σ A g
 PAD_GRAY = 128                  # patch area outside the image
 OVERVIEW_PX = 260               # long edge of the overview
 PICK_RADIUS_SCREEN_PX = 12      # "+" / "−": a click this close to a pore (on screen) picks it
@@ -47,7 +52,9 @@ TOOLS = {
     "draw": ("pencil", "draw a missed pore (hold the mouse button and trace its outline)", None, "outline"),
     "area": ("square-dashed", "reject every counted pore lying completely inside the traced area", style.REMOVED, "outline"),
 }
-MODES = (("score", "By U-Net score"), ("tiles", "Tiles"))
+MODES = (("score", "By U-Net score"), ("contribution", "Contribution to π"),
+         ("tiles", "Tiles"))
+POREWISE = ("score", "contribution")   # modes that go from pore to pore (centre pore)
 KEYS = ("→ / Space  next\n← back\nBackspace  reject the centre pore\nDelete  reject all pores in the patch\n"
         "Ctrl+Z  undo\nEsc  tool off")
 
@@ -91,9 +98,11 @@ class Boxes:
 
 
 @dataclass
-class _ScoreMode:
-    order: list[int]                                    # pores with a score, lowest score first
-    scores: dict[int, float]
+class _PoreMode:
+    """A mode that goes from pore to pore (score, contribution)."""
+
+    order: list[int]                                    # pores in the order they are shown
+    text: dict[int, str]                                # pore -> its value in the head ("score 0.123")
     checked: set[int] = field(default_factory=set)
     history: list[tuple[int, int, int]] = field(default_factory=list)   # (top, left, centre pore)
     pos: int = -1
@@ -165,6 +174,33 @@ def tile_starts(length: int, size: int, overlap: float) -> list[int]:
     return starts
 
 
+def _score_mode(table) -> _PoreMode | None:
+    """The pores with a U-Net score, lowest first; None without unet_score."""
+    if SCORE_COLUMN not in table.columns:
+        return None
+    scored = table[table[SCORE_COLUMN].notna()].sort_values(SCORE_COLUMN, kind="stable")
+    ids = scored["pore_id"].astype(int).tolist()
+    return _PoreMode(ids, {i: f"score {v:.3f}" for i, v in zip(ids, scored[SCORE_COLUMN].astype(float))})
+
+
+def _contribution_mode(table) -> _PoreMode | None:
+    """The largest contributions A g that together make up CONTRIBUTION_SHARE of Σ A g (all counted
+    pores of pores.json), largest first; None without weighted_area_px2."""
+    if CONTRIBUTION_COLUMN not in table.columns:
+        return None
+    values = table[table[CONTRIBUTION_COLUMN].notna()].sort_values(CONTRIBUTION_COLUMN, ascending=False,
+                                                                    kind="stable")
+    weighted = values[CONTRIBUTION_COLUMN].to_numpy(dtype=float)
+    total = weighted.sum()
+    if total <= 0:
+        return _PoreMode([], {})
+    share = weighted / total
+    count = int(np.searchsorted(np.cumsum(share), CONTRIBUTION_SHARE - 1e-12)) + 1   # first to reach the share
+    ids = values["pore_id"].astype(int).tolist()[:count]
+    return _PoreMode(ids, {i: f"rank {rank} · {100 * v:.1f} % of Σ A g"
+                           for rank, (i, v) in enumerate(zip(ids, share), 1)})
+
+
 class CheckWindow(QDialog):
     def __init__(self, image: Image, corrections, settings: dict, accent: str, parent=None,
                  colors: dict | None = None):
@@ -189,15 +225,11 @@ class CheckWindow(QDialog):
         self.signals.corrected.connect(self._on_corrected)
         self.tool: str | None = None
         self.top = self.left = 0            # shown patch
-        self.centre = 0                     # centre pore (score mode), 0 = none
+        self.centre = 0                     # centre pore (score / contribution mode), 0 = none
 
-        table = image.table
-        if SCORE_COLUMN in table.columns:
-            scored = table[table[SCORE_COLUMN].notna()].sort_values(SCORE_COLUMN, kind="stable")
-            self.score_mode = _ScoreMode([int(i) for i in scored["pore_id"]],
-                                         dict(zip(scored["pore_id"].astype(int), scored[SCORE_COLUMN].astype(float))))
-        else:
-            self.score_mode = None
+        # pore modes; None = not available for this run (no such column)
+        self.pore_modes: dict[str, _PoreMode | None] = {"score": _score_mode(image.table),
+                                                        "contribution": _contribution_mode(image.table)}
         height, width = image.shape
         rows, columns = tile_starts(height, self.size_px, overlap), tile_starts(width, self.size_px, overlap)
         tiles = []
@@ -208,8 +240,11 @@ class CheckWindow(QDialog):
         self.tile_mode = _TileMode(tiles)
 
         self._build()
-        self.mode = "score" if self.score_mode is not None else "tiles"
-        self.mode_box.setCurrentIndex(0 if self.mode == "score" else 1)
+        # start: contribution, else score, else tiles (the first one this run has)
+        self.mode = next((key for key in ("contribution", "score") if self.pore_modes[key] is not None), "tiles")
+        self.mode_box.blockSignals(True)    # no _mode_changed here: it would show the first patch twice
+        self.mode_box.setCurrentIndex([key for key, _ in MODES].index(self.mode))
+        self.mode_box.blockSignals(False)
         self._next()
 
     # ------------------------------------------------------------------ layout
@@ -223,9 +258,15 @@ class CheckWindow(QDialog):
         self.mode_box = QComboBox()
         for _key, text in MODES:
             self.mode_box.addItem(text)
-        if self.score_mode is None:         # no U-Net score in this run: only tiles
-            self.mode_box.model().item(0).setEnabled(False)
-            self.mode_box.setToolTip("By U-Net score: no unet_score in this run (not a U-Net run, or an older one)")
+        missing = {"score": "By U-Net score: no unet_score in this run (not a U-Net run, or an older one)",
+                   "contribution": "Contribution: no weighted_area_px2 in this run (pore_index not active)"}
+        unavailable = []
+        for index, (key, _text) in enumerate(MODES):
+            if key in self.pore_modes and self.pore_modes[key] is None:
+                self.mode_box.model().item(index).setEnabled(False)
+                unavailable.append(missing[key])
+        if unavailable:
+            self.mode_box.setToolTip("\n".join(unavailable))
         self.mode_box.currentIndexChanged.connect(self._mode_changed)
         self.mode_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         head.addWidget(self.mode_box)
@@ -345,15 +386,18 @@ class CheckWindow(QDialog):
     def _mode_changed(self, index: int) -> None:
         self.mode = MODES[index][0]
         self._set_tool(None)
-        state = self.score_mode if self.mode == "score" else self.tile_mode
+        state = self._state()
         if state.pos < 0:                   # first time in this mode
             self._next()
         else:
             self._show_current()
 
+    def _state(self) -> "_PoreMode | _TileMode":
+        return self.pore_modes[self.mode] if self.mode in POREWISE else self.tile_mode
+
     def _next(self) -> None:
-        if self.mode == "score":
-            m = self.score_mode
+        if self.mode in POREWISE:
+            m = self.pore_modes[self.mode]
             if m.pos < len(m.history) - 1:      # forward again after going back
                 m.pos += 1
             else:
@@ -380,15 +424,15 @@ class CheckWindow(QDialog):
         self._show_current()
 
     def _back(self) -> None:
-        m = self.score_mode if self.mode == "score" else self.tile_mode
+        m = self._state()
         if m.pos > 0:
             m.pos -= 1
             self._show_current()
 
     def _show_current(self) -> None:
         self.finished.setText("")
-        if self.mode == "score":
-            m = self.score_mode
+        if self.mode in POREWISE:
+            m = self.pore_modes[self.mode]
             self.top, self.left, self.centre = m.history[m.pos] if m.pos >= 0 else (0, 0, 0)
             self.back_button.setEnabled(m.pos > 0)
         else:
@@ -401,15 +445,15 @@ class CheckWindow(QDialog):
         self._draw_overview()
 
     def _update_labels(self) -> None:
-        if self.mode == "score":
-            m = self.score_mode
+        if self.mode in POREWISE:
+            m = self.pore_modes[self.mode]
             present = [p for p in m.order if self.boxes.box(p) is not None]
             done = sum(p in m.checked for p in present)
             share = 100 * done / len(present) if present else 100
             self.progress.setText(f"{done} / {len(present)} pores checked ({share:.0f} %)")
             if self.centre:
                 gone = "" if self.boxes.box(self.centre) is not None else "  (rejected)"
-                self.centre_label.setText(f"Pore {self.centre} · score {m.scores[self.centre]:.3f}{gone}")
+                self.centre_label.setText(f"Pore {self.centre} · {m.text[self.centre]}{gone}")
             else:
                 self.centre_label.setText("")
         else:
@@ -457,10 +501,11 @@ class CheckWindow(QDialog):
         self._clear_hover()                 # pores or patch changed: shown again on the next mouse move
 
     def _visited(self) -> list[tuple[int, int]]:
-        """(top, left) of every patch shown so far, score mode and tile mode together."""
+        """(top, left) of every patch shown so far, all modes together."""
         visited = list(self.tile_mode.tiles[:self.tile_mode.reached + 1])
-        if self.score_mode is not None:
-            visited += [(top, left) for top, left, _ in self.score_mode.history]
+        for m in self.pore_modes.values():
+            if m is not None:
+                visited += [(top, left) for top, left, _ in m.history]
         return visited
 
     def _draw_overview(self) -> None:
@@ -558,8 +603,8 @@ class CheckWindow(QDialog):
         return (int(xs[i] + left), int(ys[i] + top)) if distance[i] <= r * r else None
 
     def _reject_centre(self) -> None:
-        """Backspace: only the centre pore (score mode)."""
-        if self.mode != "score" or not self.centre or self.store is None:
+        """Backspace: only the centre pore (score / contribution mode)."""
+        if self.mode not in POREWISE or not self.centre or self.store is None:
             return
         box = self.boxes.box(self.centre)
         if box is None:

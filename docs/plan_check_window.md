@@ -60,6 +60,15 @@ in fester Größe nacheinander ansehen und direkt darin korrigieren.
   Ausschnitt liegt, gilt danach als kontrolliert.
 - Ohne `unet_score` (klassischer Detektor, alter Lauf) ausgegraut.
 
+### Modus 1b – „Contribution to π“ (2026-12-07)
+
+- Wie Modus 1 (Pore in der Mitte, Rücktaste, „ganz im Ausschnitt = kontrolliert“), aber die Poren mit
+  dem größten Beitrag A g (`weighted_area_px2` von `pore_index`, Rangfolge wie Plot `critical_pores`),
+  größte zuerst, bis zusammen 80 % von Σ A g erreicht sind (fest im Code, `CONTRIBUTION_SHARE`).
+- Liste fest beim Öffnen des Fensters: eine verworfene Pore fällt heraus, eingezeichnete kommen nicht dazu.
+- Kopf: „Pore 12 · rank 3 · 14.2 % of Σ A g“.
+- Ohne `weighted_area_px2` (`pore_index` nicht aktiv) ausgegraut. Startmodus: dieser, sonst Score, sonst Kacheln.
+
 ### Modus 2 – Kacheln
 
 - Kachelgröße = `gui.check_patch_px`, Überlappung `gui.check_tile_overlap` (Standard 0.1).

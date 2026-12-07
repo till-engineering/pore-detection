@@ -6,12 +6,12 @@ applies to the next run without restarting the launcher. The launcher never
 writes the config: paths and the inputs of the tab "Evaluations" (evaluations.py) are passed to
 the run only, and recorded in config_used.yaml.
 
-input.folders (parent folder of many IDs): the path is the parent folder, the per-image inputs are
-hidden; after the run the viewer shows the <ID>_results of all IDs of the run in a row. "Open
-results…" opens the viewer on any existing
-<ID>_results folder – after such a run, or for results of earlier runs. With input.folders in the
-config it asks for the output folder instead and opens every <ID>_results folder in it: one viewer,
-the images of all IDs in a row (as the run went through the ID folders).
+Checkbox "Folder mode" (off at every start; not in the config): the path is a
+parent folder of many ID folders, the per-image inputs are hidden; after the run the viewer shows
+the <ID>_results of all IDs of the run in a row. "Open results…" opens the viewer on any existing
+<ID>_results folder – after such a run, or for results of earlier runs. With the checkbox on it asks
+for the output folder instead and opens every <ID>_results folder in it: one viewer, the images of
+all IDs in a row (as the run went through the ID folders).
 """
 
 import logging
@@ -57,18 +57,18 @@ class _RunWorker(QObject):
     finished = Signal(object)        # RunResult
     failed = Signal(str)
 
-    def __init__(self, config, input_path: Path, output_dir: Path):
+    def __init__(self, config, input_path: Path, output_dir: Path, folders: bool):
         super().__init__()
-        self.config, self.input_path, self.output_dir = config, input_path, output_dir
+        self.config, self.input_path, self.output_dir, self.folders = config, input_path, output_dir, folders
         self.cancel = Event()
 
     @Slot()
     def run(self) -> None:
         try:
             result = run(self.config, self.input_path, self.output_dir,
-                         progress=self.progress.emit, cancel=self.cancel)
+                         progress=self.progress.emit, cancel=self.cancel, folders=self.folders)
         except RunAborted as error:
-            self.failed.emit(f"run aborted: {error}")
+            self.failed.emit(f"Run aborted: {error}")
         except Exception:
             self.failed.emit(traceback.format_exc())
         else:
@@ -100,7 +100,7 @@ class LauncherWindow(QMainWindow):
         self._total = 0                   # images in the ID folder, from the progress reports
         self._gui_settings: dict = {}     # config.gui of the last run, passed to the viewer
         self._viewer: ViewerWindow | None = None
-        self._folders: bool | None = None  # input.folders of the config (None: not read yet)
+        self._folders = False               # checkbox "Folder mode": input path = parent folder of IDs
 
         # paths and evaluation inputs, prefilled from config.yaml
         self.input_edit, self.output_edit = QLineEdit(), QLineEdit()
@@ -111,14 +111,14 @@ class LauncherWindow(QMainWindow):
             self.output_edit.setText(str(resolve_path(config.output.dir)))
             self.evaluations.refresh(config.to_dict())
         except Exception as error:  # broken config: the launcher still opens and shows it
-            self.input_edit.setPlaceholderText(f"config not readable: {error}")
+            self.input_edit.setPlaceholderText(f"Configuration file not readable: {error}")
         self.input_edit.textChanged.connect(self._list_images)
         paths = QGroupBox("Paths")
         grid = QGridLayout(paths)
-        self.input_label = QLabel("ID folder (input)")
+        self.input_label = QLabel("Input folder")
         for row, (label, edit, title) in enumerate([
                 (self.input_label, self.input_edit, None),
-                (QLabel("Output folder"), self.output_edit, "Choose output folder")]):
+                (QLabel("Output folder"), self.output_edit, "Select output folder")]):
             browse = QPushButton("Browse…")
             browse.clicked.connect(lambda _=False, e=edit, t=title: self._browse(e, t or self._input_title()))
             grid.addWidget(label, row, 0)
@@ -131,11 +131,11 @@ class LauncherWindow(QMainWindow):
         self.viewer_button = QPushButton("Open viewer")
         self.cancel_button.setEnabled(False)
         self.viewer_button.setEnabled(False)
-        self.viewer_button.setToolTip("show the results of the last run (input.folders: of all its IDs)")
+        self.viewer_button.setToolTip("Show the results of the last run (folder mode: of all its IDs)")
         self.viewer_button.clicked.connect(self._open_viewer)
         self.results_button = QPushButton("Open results…")
-        self.results_button.setToolTip("open the viewer on an existing <ID>_results folder "
-                                       "(input.folders: on all <ID>_results folders of an output folder)")
+        self.results_button.setToolTip("Open the viewer on an existing <ID>_results folder "
+                                       "(folder mode: on all <ID>_results folders of an output folder)")
         self.results_button.clicked.connect(self._open_results)
         self.start_button.clicked.connect(self._start)
         self.cancel_button.clicked.connect(self._cancel)
@@ -143,14 +143,20 @@ class LauncherWindow(QMainWindow):
         for button in (self.start_button, self.cancel_button):
             buttons.addWidget(button)
         buttons.addStretch()
-        self.open_viewer_check = QCheckBox("Open viewer after the run")
+        self.folders_check = QCheckBox("Folder mode")
+        self.folders_check.setToolTip("The input folder is a parent folder: every subfolder is processed as "
+                                      "an ID folder of its own; per-image values are not available")
+        self.folders_check.toggled.connect(self._set_mode)
+        buttons.addWidget(self.folders_check)
+        self.open_viewer_check = QCheckBox("Open viewer")
         self.open_viewer_check.setChecked(True)
+        self.open_viewer_check.setToolTip("Open the viewer automatically after the run")
         buttons.addWidget(self.open_viewer_check)
         buttons.addWidget(self.viewer_button)
         buttons.addWidget(self.results_button)
 
         self.progress_bar = QProgressBar()
-        self.status_label = QLabel("ready")
+        self.status_label = QLabel("Ready")
 
         # log and config view
         mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -162,8 +168,7 @@ class LauncherWindow(QMainWindow):
         tabs = QTabWidget()
         tabs.addTab(self.log_view, "Log")
         tabs.addTab(self.evaluations, "Evaluations")
-        self._config_tab = tabs.addTab(self.config_view, "Config")    # title: file name, see _show_config
-        self._tabs = tabs
+        tabs.addTab(self.config_view, "Config")
 
         layout = QVBoxLayout()
         layout.addWidget(paths)
@@ -185,7 +190,8 @@ class LauncherWindow(QMainWindow):
         self._watcher = QFileSystemWatcher([str(PROJECT_DIR)])
         self._watcher.fileChanged.connect(self._show_config)
         self._watcher.directoryChanged.connect(self._show_config)
-        self._show_config()                 # also sets the input mode (input.folders) and lists the images
+        self._show_config()
+        self._list_images()
 
     @Slot()
     def _list_images(self) -> None:
@@ -212,13 +218,11 @@ class LauncherWindow(QMainWindow):
             path = config_path()
             text = path.read_text(encoding="utf-8")
         except OSError as error:            # none / several configs, unreadable file
-            text = f"cannot read the config: {error}"
+            text = f"Cannot read the configuration file: {error}"
         self.config_view.setPlainText(text)
-        self._tabs.setTabText(self._config_tab, f"Config ({path.name if path else 'error'}, read-only)")
         try:                                # unchanged evaluation inputs follow the config
             config = load_config()
             self.evaluations.refresh(config.to_dict())
-            self._set_mode(bool(config.input.folders))
         except Exception:
             pass                            # broken config: shown in the config view, reported at start
         # watch only the current config; editors often replace the file on save, which ends the
@@ -229,17 +233,16 @@ class LauncherWindow(QMainWindow):
         if path is not None and str(path) not in self._watcher.files() and path.exists():
             self._watcher.addPath(str(path))
 
+    @Slot(bool)
     def _set_mode(self, folders: bool) -> None:
-        """input.folders: the input path is a parent folder, every subfolder an ID folder."""
-        changed = folders != self._folders
+        """Checkbox "Folder mode": the input path is a parent folder, every subfolder an ID folder."""
         self._folders = folders
-        self.input_label.setText("Parent folder (input, subfolders = IDs)" if folders else "ID folder (input)")
+        self.input_label.setText("Parent folder" if folders else "Input folder")
         self.evaluations.set_folders(folders)
-        if changed:
-            self._list_images()
+        self._list_images()
 
     def _input_title(self) -> str:
-        return "Choose parent folder (subfolders = ID folders)" if self._folders else "Choose ID folder"
+        return "Select parent folder (subfolders = ID folders)" if self._folders else "Select input folder"
 
     # --- run ---
 
@@ -254,12 +257,12 @@ class LauncherWindow(QMainWindow):
         try:
             config = load_config()  # read again at every start
         except Exception as error:
-            self._message(f"config not readable – run not started:\n{error}")
+            self._message(f"The configuration file could not be read. The run was not started.\n\n{error}")
             return
         try:                                # changed evaluation inputs: for this run only
             data, changes = self.evaluations.apply(config.to_dict())
         except ValueError as error:
-            self._message(f"evaluation input not valid – run not started:\n{error}")
+            self._message(f"Invalid evaluation input. The run was not started.\n\n{error}")
             return
         config = Config(data)
         self._gui_settings = config.to_dict()["gui"]
@@ -270,15 +273,15 @@ class LauncherWindow(QMainWindow):
         self._total = 0
         self.viewer_button.setEnabled(False)
         self.log_view.clear()
-        self.log_view.appendPlainText(f"config: {config_path().name}")
+        self.log_view.appendPlainText(f"Configuration: {config_path().name}")
         for change in changes:
-            self.log_view.appendPlainText(f"evaluation input for this run: {change}")
+            self.log_view.appendPlainText(f"Evaluation input (this run only): {change}")
         self.progress_bar.setRange(0, 0)  # busy until the first progress report
-        self.status_label.setText("starting…")
+        self.status_label.setText("Starting…")
         self._set_running(True)
 
         self._thread = QThread(self)
-        self._worker = _RunWorker(config, input_path, output_dir)
+        self._worker = _RunWorker(config, input_path, output_dir, self._folders)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)
@@ -294,7 +297,7 @@ class LauncherWindow(QMainWindow):
         if self._worker is not None:
             self._worker.cancel.set()
             self.cancel_button.setEnabled(False)
-            self.status_label.setText("cancelling after the current image…")
+            self.status_label.setText("Cancelling after the current image…")
 
     @Slot(int, int, str, str)
     def _on_progress(self, index: int, total: int, stage: str, name: str) -> None:
@@ -303,15 +306,15 @@ class LauncherWindow(QMainWindow):
         self.progress_bar.setValue(index)
         if self._worker is not None and self._worker.cancel.is_set():
             return  # keep the "cancelling" message
-        self.status_label.setText(f"image {min(index + 1, total)} of {total}: {name} – {stage}" if name else stage)
+        self.status_label.setText(f"Image {min(index + 1, total)} of {total}: {name} – {stage}" if name else stage)
 
     @Slot(object)
     def _on_finished(self, result: RunResult) -> None:
         self._last_result = result
         total = max(self._total, result.succeeded + result.failed)
-        state = "cancelled" if result.cancelled else "done"
-        self.status_label.setText(f"{state}: {result.succeeded} of {total} images succeeded, "
-                                  f"{result.failed} failed ({result.duration_s:.1f} s) → {result.results_dir}")
+        state = "Cancelled" if result.cancelled else "Finished"
+        self.status_label.setText(f"{state}: {result.succeeded} of {total} images processed, "
+                                  f"{result.failed} failed ({result.duration_s:.1f} s) · {result.results_dir}")
         if not result.cancelled:
             self.progress_bar.setValue(self.progress_bar.maximum())
         for error in result.errors:
@@ -337,19 +340,20 @@ class LauncherWindow(QMainWindow):
 
     def _set_running(self, running: bool) -> None:
         self.start_button.setEnabled(not running and self._viewer is None)
-        self.start_button.setToolTip("close the viewer first – a new run overwrites its results"
+        self.start_button.setToolTip("Close the viewer first – a new run overwrites its results"
                                      if self._viewer is not None else "")
         self.cancel_button.setEnabled(running)
         self.input_edit.setEnabled(not running)
         self.output_edit.setEnabled(not running)
         self.evaluations.setEnabled(not running)
+        self.folders_check.setEnabled(not running)
         self.results_button.setEnabled(not running and self._viewer is None)
 
     # --- viewer ---
 
     @Slot()
     def _open_viewer(self) -> None:
-        """Viewer on the results of the last run; input.folders: on the <ID>_results of all its IDs."""
+        """Viewer on the results of the last run; whole folder: on the <ID>_results of all its IDs."""
         if self._viewer is not None:
             self._viewer.raise_()
             self._viewer.activateWindow()
@@ -358,16 +362,16 @@ class LauncherWindow(QMainWindow):
 
     @Slot()
     def _open_results(self) -> None:
-        """Viewer on an existing <ID>_results folder chosen in a dialog; with input.folders in the
-        config on all <ID>_results folders of the chosen output folder."""
-        self._show_config()                 # input.folders as in the file right now
+        """Viewer on an existing <ID>_results folder chosen in a dialog; with the checkbox "Folder
+        mode" on all <ID>_results folders of the chosen output folder."""
+        self._show_config()
         try:
-            config = load_config()
-            gui_settings, folders = config.to_dict()["gui"], bool(config.input.folders)
-        except Exception:                   # broken config: viewer with its defaults, one ID
-            gui_settings, folders = {}, False
+            gui_settings = load_config().to_dict()["gui"]
+        except Exception:                   # broken config: viewer with its defaults
+            gui_settings = {}
+        folders = self._folders
         start = self.output_edit.text().strip()
-        title = "Choose the output folder (all <ID>_results in it)" if folders else "Choose an <ID>_results folder"
+        title = "Select output folder (all <ID>_results folders in it)" if folders else "Select an <ID>_results folder"
         folder = QFileDialog.getExistingDirectory(self, title, start)
         if not folder:
             return
@@ -375,8 +379,8 @@ class LauncherWindow(QMainWindow):
         if not folders or _is_results_folder(chosen):   # a single <ID>_results chosen: only that one
             if not _is_results_folder(chosen):
                 missing = [name for name in (IMAGES_JSON, CONFIG_USED) if not (chosen / name).is_file()]
-                self._message(f"not a results folder (an <ID>_results folder of a run):\n{chosen}\n\n"
-                              f"missing: {', '.join(missing)}")
+                self._message(f"The selected folder is not a results folder (<ID>_results of a run):\n{chosen}\n\n"
+                              f"Missing: {', '.join(missing)}")
                 return
             self._show_viewer([chosen], gui_settings)
             return
@@ -384,18 +388,18 @@ class LauncherWindow(QMainWindow):
         results_dirs = [path for path in candidates if _is_results_folder(path)]
         for path in candidates:
             if path not in results_dirs:
-                self.log_view.appendPlainText(f"skipped {path.name}: not a complete results folder")
+                self.log_view.appendPlainText(f"Skipped {path.name}: incomplete results folder")
         if not results_dirs:
-            self._message(f"no <ID>_results folders in:\n{chosen}")
+            self._message(f"No <ID>_results folders found in:\n{chosen}")
             return
-        self.log_view.appendPlainText(f"viewer: {len(results_dirs)} ID results in {chosen}")
+        self.log_view.appendPlainText(f"Viewer: {len(results_dirs)} ID results from {chosen}")
         self._show_viewer(results_dirs, gui_settings)
 
     def _show_viewer(self, results_dirs: Path | list[Path], gui_settings: dict) -> None:
         try:
             self._viewer = ViewerWindow(results_dirs, gui_settings, _corrections, parent=self)
         except Exception:
-            self._message(f"cannot open the viewer:\n{traceback.format_exc()}")
+            self._message(f"The viewer could not be opened:\n\n{traceback.format_exc()}")
             return
         self._viewer.destroyed.connect(self._on_viewer_closed)
         self._viewer.show()
@@ -414,12 +418,12 @@ class LauncherWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._thread is not None:
             answer = QMessageBox.question(self, "Pore Detection",
-                                          "A run is in progress. Cancel it after the current image and close?")
+                                          "A run is in progress. Cancel it after the current image and close the launcher?")
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
             self._worker.cancel.set()
-            self.status_label.setText("cancelling after the current image…")
+            self.status_label.setText("Cancelling after the current image…")
             self._thread.wait()  # finished images stay on disk
         log.removeHandler(self._log_handler)
         super().closeEvent(event)

@@ -4,7 +4,7 @@ Opened by the launcher right after a run. Reads only the output files (see data.
 corrections go through the correction objects the launcher hands over (pore_detection.Corrections,
 not imported here, one per <ID>_results); without them the viewer is read-only.
 
-Several <ID>_results folders (input.folders): the images of all IDs in a row, browsed as one list.
+Several <ID>_results folders (launcher: whole folder): the images of all IDs in a row, browsed as one list.
 Header, errors, ID values, settings and corrections always belong to the ID of the shown image.
 """
 
@@ -162,7 +162,7 @@ class _Signals(QObject):
 class ViewerWindow(QMainWindow):
     def __init__(self, results_dirs: Path | list[Path], gui_settings: dict,
                  corrections: Callable[[Path], object] | None = None, parent=None):
-        """results_dirs: one <ID>_results folder, or several (input.folders) shown one after the other.
+        """results_dirs: one <ID>_results folder, or several (whole folder) shown one after the other.
         corrections: results_dir -> pore_detection.Corrections or None (that ID read-only), called once
         when an ID is shown first; None = all read-only."""
         super().__init__(parent)

@@ -48,6 +48,8 @@ class CriticalPores(Plot):
     """Pareto of the pore contributions A g to pi, colored by zone."""
 
     params = {"top": "number of pores shown as bars"}
+    title = "Critical pores (π)"
+    labels = {"top": "Pores shown"}
     pore_columns = ["pore_id", "zeta"]
     needs_picture = True
     size_in = (11.0, 4.4)           # room for the sample on the right
