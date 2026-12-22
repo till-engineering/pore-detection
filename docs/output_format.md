@@ -171,7 +171,8 @@ again. The value is recorded in `config_used.yaml`:
 ```
 
 `action`: `restore` (count a rejected pore), `remove` (reject a counted pore / delete a drawn one),
-`draw` (outline becomes a pore), `area` (counted pores completely inside are rejected),
+`draw` (outline becomes a pore, also on embedding medium: its pixels there count as sample area,
+`roi_mask.tif` stays as detected; with a pixel outside the sample frame it is rejected with filter `frame`), `area` (counted pores completely inside are rejected),
 `frame` (sample frame set by hand from five clicks `points`, PLAN.md 7.11; `x`, `y` = its origin;
 the `frame_*` columns of `images.json` hold the new frame, `frame_wedge_deg` empty; only the newest
 frame counts: every pore with a pixel outside the rectangle is rejected with filter `frame`, reason

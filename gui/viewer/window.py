@@ -41,7 +41,7 @@ PICK_RADIUS_SCREEN_PX = 12  # a click / hover this close to a pore (on screen) p
 TOOLS = {
     "restore": ("circle-plus", "count a rejected pore (click on it)", "#0c8599", "click"),
     "remove": ("circle-minus", "reject a counted pore (click on it); a drawn pore is deleted", style.REMOVED, "click"),
-    "draw": ("pencil", "draw a missed pore (hold the mouse button and trace its outline)", None, "outline"),
+    "draw": ("pencil", "draw a missed pore, also on embedding medium (hold the mouse button and trace its outline)", None, "outline"),
     "area": ("square-dashed", "reject every counted pore lying completely inside the traced area", style.REMOVED, "outline"),
     "frame": ("axis-3d", "set the sample frame by hand: 2 clicks on the top (or bottom) edge, 1 on the other long "
                    "edge, 1 on the left and 1 on the right edge (right click / Backspace: one click back, "
@@ -1064,6 +1064,8 @@ class ViewerWindow(QMainWindow):
         self._update_info()
         if state.dropped:
             self.info_label.setText(f"{state.dropped} manual corrections no longer fit the new result and were dropped")
+        if state.note:
+            self.info_label.setText(state.note)
         if not state.hit:
             self.info_label.setText("nothing hit – click closer to a pore" if self.tool else "nothing to undo")
 

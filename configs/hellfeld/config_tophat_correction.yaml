@@ -97,7 +97,7 @@ postprocessing:
     name: connected_components
     connectivity: 8         # 8 = touching corners belong to the same pore, 4 = only edges
   label_steps:              # chain: numbered pores -> numbered pores; steps that change pores BEFORE pore_properties
-    - name: edge_distance   # pores next to the embedding medium (centroid closer than this)
+    - name: edge_distance   # deletes pores with a pixel this close to the embedding medium
       min_distance_px: 20
     - name: pore_properties # area_px2 per pore
 

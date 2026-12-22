@@ -102,7 +102,7 @@ postprocessing:
       min_brightness: 0.15  # darker pores (share of the ring brightness) are not judged - hue too noisy
       gap_px: 2             # ring starts this far outside the pore (or gap_um)
       ring_px: 3            # ring width (or ring_um)
-    - name: edge_distance   # pores next to the embedding medium (centroid closer than this)
+    - name: edge_distance   # deletes pores with a pixel this close to the embedding medium
       min_distance_px: 20
     - name: pore_properties # area_px2 per pore
 

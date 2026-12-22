@@ -530,12 +530,12 @@ Teil davon (werden noch geändert).
 | `label_steps` | `scratch` | Filter: Schleifriefen (lang, dünn, gerade) | wie V2 |
 | `label_steps` | `compactness` | Filter: Solidität | 0.40 |
 | `label_steps` | `roundness` | Filter: Rundheit über Fläche/Feret | 0.20 |
-| `label_steps` | `edge_distance` | Filter: Schwerpunkt näher als `min_distance_px` am Einbettmittel (umgesetzt 2026-12-22) | neu: 20 px |
+| `label_steps` | `edge_distance` | **löscht** Poren mit einem Pixel näher als `min_distance_px` am Einbettmittel (umgesetzt 2026-12-22) | neu: 20 px |
 
 - Reihenfolge: Maskenschritte → Labeling → `min_size` → `merge_close` → `split_touching` → Filter
   → `pore_properties`.
-- `edge_distance`: gemessen vom Einbettmittel in die Probe. Große Poren, die nur in den Streifen ragen,
-  bleiben. Der Bildrand zählt nicht (dort geht die Probe weiter), der Maßstabskasten in der Probe auch nicht.
+- `edge_distance`: gemessen vom Einbettmittel in die Probe. Auch nur angeschnittene Poren fallen weg. Sie
+  werden gelöscht, nicht verworfen, erscheinen also nirgends (nur die Anzahl im Log). Der Bildrand zählt nicht (dort geht die Probe weiter), der Maßstabskasten in der Probe auch nicht.
   Die Probenfläche bleibt unverändert, der Streifen gehört also weiter zur Porosität. Aktiv in allen Configs mit
   `imagej`, in den Relief-Configs auskommentiert.
 - Formwerte für die Filter (Achsen, Solidität, Feret …) aus `core/geometry.py`, **nur intern**
@@ -556,7 +556,9 @@ Ergebnisdateien geschrieben; ein neuer Lauf setzt alles auf den automatischen St
   - **+** Klick auf verworfene Pore: zählen
   - **−** Klick auf gezählte Pore: verwerfen (Grund „manual“); eine eingezeichnete wird gelöscht
   - **Stift**: Umriss ziehen → neue Pore; **ersetzt** überdeckte Poren (gezählt oder verworfen),
-    auf die Probe beschnitten, läuft durch keinen Filter
+    läuft durch keinen Filter. Zählt auch auf Einbettmittel, ihre Fläche gehört dort zur Probenfläche
+    (geändert 2026-12-22; `roi_mask.tif` bleibt wie erkannt). Nur das KOS entscheidet: Ragt sie über das
+    Rechteck hinaus, ist sie verworfen (Filter `frame`), bis das KOS angepasst oder sie mit „+“ gezählt wird
   - **Bereich**: umfahren → gezählte Poren, die **ganz** darin liegen, werden verworfen
   - **Rückgängig** (auch Strg+Z) und **Alle Korrekturen verwerfen** (Verlauf im Speicher, solange
     der Viewer offen ist)
@@ -656,10 +658,15 @@ die Spannung – darum Teil der Probenanalyse, nutzbar für alle späteren Schri
   Ursprung links unten, rechtwinklig. Rechnen in px (µm mit Maßstab), bezogene Höhe
   z / Dicke (0 = innen, 1 = außen).
 - **Verfahren `edge_lines`:** Kantenpunkte der Probe → Seiten nach Kantenrichtung → Ecken
-  weglassen (`corner_trim`) → robuste Geraden (Huber).
+  weglassen (`corner_trim`) → robuste Gerade für die Oberkante (stabiler seit 2026-12-22: kleinster
+  Median der Abstände, bis zur Hälfte der Punkte darf danebenliegen).
   - Oberkante = Vorgabe (exakt, dort höchste Spannung).
   - Unterkante = Parallele im Median-Abstand der Unterkantenpunkte (Ausbrüche, Spalt egal).
-  - Ursprung = Unterkante ∩ linke Kante; Länge bis zur rechten Kante.
+  - Linke / rechte Kante = senkrecht zur Oberkante am Median ihrer Punkte (geändert 2026-12-22; vorher
+    freie Geraden, deren Schnittpunkt bei ausgefransten Seiten weit außerhalb des Bildes lag).
+  - **Kontrolle:** Das Rechteck muss im Bild liegen und zur Probe passen (gemeinsame Fläche ≥ 70 %).
+    Passt die Richtung des kleinsten umschließenden Rechtecks klar besser, gilt diese. Sonst kein KOS
+    (Warnung), dann von Hand setzen (7.11). Keine neuen Einstellungen.
   - Keilwinkel (eigene Gerade der Unterkante) nur zur Kontrolle in der Ausgabe.
   - Probe berührt den Bildrand → Bild schlägt fehl (klare Meldung).
 - **Ausgabe:** `images.json`/Excel `frame_origin_px`, `frame_angle_deg`, `frame_thickness_px/_um`,

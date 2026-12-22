@@ -5,8 +5,10 @@ the image and into the tables of the ID; a new run starts again from the automat
 Tools (coordinates in pixels of the full image):
     restore(x, y)   a rejected pore is counted (keeps its id)
     remove(x, y)    a counted pore is rejected (filter "manual"); a drawn pore is erased
-    draw(points)    the outline becomes a new pore; it swallows every pore it touches, is clipped
-                    to the sample and passes no filter
+    draw(points)    the outline becomes a new pore; it swallows every pore it touches, passes no
+                    filter and also counts where the image is taken for embedding medium (its pixels
+                    then belong to the sample area). Only the sample frame decides: with a pixel
+                    outside the rectangle it is rejected (filter "frame")
     area(points)    counted pores lying completely inside are rejected (drawn ones are erased)
     set_frame(points)  five clicks set the sample frame by hand (core/manual_frame.py, PLAN.md 7.11);
                     the frame columns, the evaluation and the plots follow it. Only the newest frame
@@ -144,6 +146,7 @@ class State:
     images: dict[str, np.ndarray] | None = None     # images of the evaluation modules after a change
                                                     # (e.g. stress_field); None = unchanged (files on disk)
     roi: np.ndarray | None = None   # sample mask after set_roi; None = unchanged
+    note: str = ""                  # hint for the user about the last action, "" = none
     dropped: int = 0                # set_roi: corrections that no longer fit the new result
 
 
@@ -339,7 +342,7 @@ class Session:
                                             automatic.copy(arrays=False))
             store._earlier[self.image] = []             # all of them can be undone again
             self.current = automatic
-            kept = [c for c in corrections if _apply(automatic, c, self.roi)]
+            kept = [c for c in corrections if _apply(automatic, c)]
             store._lists[self.image] = kept
             store._image_names.pop(self.image, None)
             folder, roi = self.folder, self.roi
@@ -382,10 +385,14 @@ class Session:
     def _do(self, correction: Correction) -> State:
         with self.store.lock:
             self._remember_automatic()
-            if not _apply(self.current, correction, self.roi):
+            if not _apply(self.current, correction):
                 return self._unchanged()
             self.store._lists.setdefault(self.image, []).append(correction)
-            return self._finish()
+            state = self._finish()
+            if correction.action == "draw" and self.current.top_id in self.current.rejected:
+                state = replace(state, note="drawn pore reaches beyond the sample frame: rejected – adjust the "
+                                            "frame or count it with +")
+            return state
 
     def _rebuild(self, corrections: list[Correction]) -> State:
         """Start again from the automatic state and apply `corrections`."""
@@ -397,7 +404,7 @@ class Session:
         """The automatic state with `corrections` applied, and those of them that changed something."""
         labels, rejected_labels, start = self.store._automatic[self.image]
         current = replace(start.copy(arrays=False), labels=_decode(labels), rejected_labels=_decode(rejected_labels))
-        return current, [c for c in corrections if _apply(current, c, self.roi)]
+        return current, [c for c in corrections if _apply(current, c)]
 
     def _remember_automatic(self) -> None:
         """Before the first change in this viewer the files on disk are the starting state: keep
@@ -414,7 +421,7 @@ class Session:
     def _unchanged(self) -> State:
         if self.state is None:
             self.state = self._snapshot(self.row, writer.read_table(self.folder / writer.PORES_JSON))
-        return replace(self.state, hit=False, dropped=0)
+        return replace(self.state, hit=False, dropped=0, note="")
 
     def _finish(self) -> State:
         """Evaluate again (on a copy, so the viewer and the background writer never see later
@@ -462,12 +469,16 @@ class Session:
         return plotting.render(self.store.plots, row, per_pore, picture)
 
     def _evaluate(self, state: "_Labels"):
-        top, bottom, left, right = self.top, self.bottom, self.left, self.right
+        top, bottom, left, right = self._box(state)
         labels = state.labels[top:bottom, left:right]
         pixels = geometry.pixels(labels)
+        roi = self.roi[top:bottom, left:right]
+        if state.drawn and not roi.ravel()[pixels[0]].all():    # drawn on embedding medium: sample there
+            roi = roi.copy()
+            roi.ravel()[pixels[0]] = True
         ids = np.flatnonzero(np.bincount(pixels[1], minlength=1)).astype(np.int32)
         ctx = ImageContext(replace(self.info, offset_px=(top, left)), self.original[top:bottom, left:right],
-                           self.roi[top:bottom, left:right], state.pixel_size_um, state.frame)
+                           roi, state.pixel_size_um, state.frame)
         pores = LabeledPores(labels, len(ids), pd.DataFrame({"pore_id": ids}),
                              state.rejected_labels[top:bottom, left:right], _rejected_table(state.rejected))
         pores.__dict__["pixels"] = pixels           # fill the cache: no second pass over the image
@@ -493,6 +504,12 @@ class Session:
         keep.update(frame_columns(state.frame, state.pixel_size_um))
         row = {**keep, "manual_corrections": len(self._all_corrections()), **per_image}
         return row, per_pore, images
+
+    def _box(self, state: "_Labels") -> tuple[int, int, int, int]:
+        """(top, bottom, left, right) of the sample and of all pores: drawn ones may lie beyond it."""
+        if not state.drawn:
+            return self.top, self.bottom, self.left, self.right
+        return _bounding_box((state.labels > 0) | (state.rejected_labels > 0) | self.roi)
 
     def _write(self, state: "_Labels", rejected: pd.DataFrame, row: dict, per_pore: pd.DataFrame,
                images: dict, plots: dict[str, bytes] | None, corrections: list[dict], stale: set[str]) -> None:
@@ -566,15 +583,15 @@ def _rejected_table(rejected: dict) -> pd.DataFrame:
 
 # --- the corrections themselves (on _Labels, in place) ---
 
-def _apply(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
+def _apply(state: _Labels, c: Correction) -> bool:
     """Apply one correction; False if it hit nothing (then nothing changed)."""
-    applied = _apply_action(state, c, roi)
+    applied = _apply_action(state, c)
     if applied:
         state.step += 1
     return applied
 
 
-def _apply_action(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
+def _apply_action(state: _Labels, c: Correction) -> bool:
     step = state.step
     if c.action == "restore":
         pore = _label_at(state.rejected_labels, c.x, c.y)
@@ -607,7 +624,6 @@ def _apply_action(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
 
     window, region = _rasterize(c.points, state.labels.shape)
     if c.action == "draw":
-        region &= roi[window]
         if not region.any():
             return False
         new = max(int(state.labels.max()), int(state.rejected_labels.max()), state.top_id) + 1
@@ -627,6 +643,14 @@ def _apply_action(state: _Labels, c: Correction, roi: np.ndarray) -> bool:
         state.outside = state.outside - swallowed
         state.labels[window][region] = new
         state.drawn.add(new)
+        if state.frame is not None:                 # the frame decides about a drawn pore as well
+            y, x = np.nonzero(state.labels == new)
+            if outside(state.frame, y, x).any():
+                if state.frame_step is None:        # as if the run had rejected it by its frame
+                    state.automatic[new] = OUTSIDE
+                else:
+                    state.outside = state.outside | {new}
+                _settle(state, new)
         return True
 
     if c.action == "area":

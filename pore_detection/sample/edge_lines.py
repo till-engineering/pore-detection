@@ -13,11 +13,16 @@ by hand in the viewer (PLAN.md 7.11).
 2. Each point is assigned to the side its normal points to: top, bottom, left, right (first by
    the image axes, then once more by the axes of the fitted top edge).
 3. Corners are left out: only the middle part of every side counts (corner_trim at both ends).
-4. Top edge: robust line fit (Huber, cv2.fitLine) – it defines x and the outer surface exactly.
+4. Top edge: robust line fit (least median of squares, then a fit through the points near that
+   line) – it defines x and the outer surface exactly; up to half of the points may lie elsewhere
+   (breakouts, pores open to the edge).
 5. Bottom edge: parallel to the top edge, at the median distance of the bottom points – breakouts
    and the shrinkage gap do not shift it. Its own line fit only gives the wedge angle (check).
-6. Left and right edge: robust line fits; origin = bottom edge meets left edge, length = distance
-   to where the bottom edge meets the right edge.
+6. Left and right edge: perpendicular to the top edge at the median position of their points. So
+   the rectangle never reaches beyond the outline of the sample along x, however ragged a side is.
+7. Check: the rectangle must lie in the image and fit the sample (MIN_FIT). The same is done with the
+   direction of the smallest rectangle around the sample; it is only taken if the top edge gives no
+   valid frame or one that fits clearly worse (BETTER_FIT). None valid: no frame.
 """
 
 import logging
@@ -32,6 +37,10 @@ from ..core.types import SampleFrame
 TOP, BOTTOM, LEFT, RIGHT = range(4)
 SIDE_NAMES = ("top", "bottom", "left", "right")
 MIN_POINTS = 10                 # fewer points on a side: no line can be fitted
+MIN_FIT = 0.7                   # area shared by rectangle and sample / area covered by either of them
+BETTER_FIT = 0.05               # the smallest rectangle must fit this much better to replace the top edge
+LINE_TRIALS = 300               # robust line fit: lines tried through two random points ...
+LINE_POINTS = 1000              # ... judged by at most this many points
 
 log = logging.getLogger("pore_detection")
 
@@ -60,13 +69,37 @@ class EdgeLines(FrameDetector):
                         "are skipped", info.name)
             return None
         points, normals = outline
+        problem = None
+        try:
+            # sides first by the image axes, then by the axes of the fitted top edge
+            side = _sides(normals, (0.0, 1.0))
+            x_axis = _direction(_line(points[_trimmed(points, side, TOP, (0.0, 1.0), self.corner_trim)], "top"))
+            frame, fit = self._frame(points, normals, x_axis, roi_mask.shape)
+        except ValueError as error:
+            problem, frame, fit = error, None, 0.0
+        try:
+            other, other_fit = self._frame(points, normals, _rectangle_direction(points), roi_mask.shape, fit_top=False)
+        except ValueError:
+            other, other_fit = None, 0.0
+        if other is not None and other_fit > fit + BETTER_FIT:
+            log.info("%s: sample frame along the smallest rectangle around the sample (top edge too uneven)", info.name)
+            return other
+        if frame is None:
+            raise problem
+        return frame
 
-        # sides first by the image axes, then by the axes of the fitted top edge
-        side = _sides(normals, (0.0, 1.0))
-        x_axis = _direction(_line(points[_trimmed(points, side, TOP, (0.0, 1.0), self.corner_trim)], "top"))
+    def _frame(self, points, normals, x_axis, image_shape, fit_top=True):
+        """(frame, how well it fits) for the approximate direction x_axis; fit_top=False: exactly this direction, the top
+        edge at the median height of its points. ValueError if it does not fit the sample."""
         side = _sides(normals, x_axis)
-        top = _line(points[_trimmed(points, side, TOP, x_axis, self.corner_trim)], "top")
-        x_axis = _direction(top)
+        top_points = points[_trimmed(points, side, TOP, x_axis, self.corner_trim)]
+        if fit_top:
+            top = _line(top_points, "top")
+            x_axis = _direction(top)
+        else:
+            z_axis = (-x_axis[1], x_axis[0])
+            height = float(np.median(top_points @ np.asarray(z_axis)))
+            top = ((height * z_axis[0], height * z_axis[1]), x_axis)
         z_axis = (-x_axis[1], x_axis[0])            # (dy, dx): x turned by 90° upwards (as seen)
 
         # bottom edge: parallel to the top edge at the median distance of its points
@@ -77,20 +110,21 @@ class EdgeLines(FrameDetector):
         thickness = -float(np.median(height))
         if thickness <= 0:
             raise ValueError("bottom edge not below the top edge")
-        bottom_origin = (top[0][0] - thickness * z_axis[0], top[0][1] - thickness * z_axis[1])
-        bottom = (bottom_origin, x_axis)
+        bottom = (top[0][0] - thickness * z_axis[0], top[0][1] - thickness * z_axis[1])
         wedge = _angle_between(x_axis, _direction(_line(bottom_points, "bottom")))
 
-        left = _line(points[_trimmed(points, side, LEFT, z_axis, self.corner_trim)], "left")
-        right = _line(points[_trimmed(points, side, RIGHT, z_axis, self.corner_trim)], "right")
-        origin = _intersection(bottom, left)
-        end = _intersection(bottom, right)
-        length = (end[0] - origin[0]) * x_axis[0] + (end[1] - origin[1]) * x_axis[1]
+        along = (points - bottom) @ np.asarray(x_axis)
+        left = float(np.median(along[_trimmed(points, side, LEFT, z_axis, self.corner_trim)]))
+        right = float(np.median(along[_trimmed(points, side, RIGHT, z_axis, self.corner_trim)]))
+        length = right - left
         if length <= 0:
             raise ValueError("right edge not right of the left edge")
 
+        origin = (bottom[0] + left * x_axis[0], bottom[1] + left * x_axis[1])
+        fit = _check_fit(points, origin, x_axis, z_axis, thickness, length, image_shape)
+
         angle = float(np.degrees(np.arctan2(-x_axis[0], x_axis[1])))   # counter-clockwise as seen
-        return SampleFrame((float(origin[0]), float(origin[1])), angle, thickness, float(length), wedge)
+        return SampleFrame((float(origin[0]), float(origin[1])), angle, thickness, length, wedge), fit
 
     def _outline(self, roi_mask):
         """Outline points (y, x) of the largest sample part and their outward unit normals (dy, dx);
@@ -141,8 +175,48 @@ def _line(points: np.ndarray, name: str):
     """Robust line fit: (point (y, x), unit direction (dy, dx))."""
     if len(points) < MIN_POINTS:
         raise ValueError(f"too few points on the {name} edge")
-    vx, vy, x0, y0 = cv2.fitLine(points[:, ::-1].astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+    rng = np.random.default_rng(0)                          # fixed: same image, same frame
+    sample = points[np.linspace(0, len(points) - 1, min(len(points), LINE_POINTS)).astype(int)]
+    start, end = (sample[rng.integers(0, len(sample), LINE_TRIALS)] for _ in range(2))
+    apart = np.linalg.norm(end - start, axis=1)
+    start, end, apart = start[apart > 0], end[apart > 0], apart[apart > 0]
+    normal = np.stack([end[:, 1] - start[:, 1], start[:, 0] - end[:, 0]], axis=1) / apart[:, None]
+    distance = np.abs(normal @ sample.T - np.sum(normal * start, axis=1)[:, None])     # (trials, points)
+    median = np.median(distance, axis=1)
+    best = int(np.argmin(median))
+    limit = max(2.5 * 1.4826 * float(median[best]), 1.5)    # 2.5 standard deviations, at least the pixel steps
+    near = points[np.abs((points - start[best]) @ normal[best]) <= limit]
+    vx, vy, x0, y0 = cv2.fitLine(near[:, ::-1].astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
     return (float(y0), float(x0)), (float(vy), float(vx))
+
+
+def _rectangle_direction(points: np.ndarray) -> tuple[float, float]:
+    """Direction (dy, dx) of the nearly horizontal sides of the smallest rectangle around the points."""
+    corners = cv2.boxPoints(cv2.minAreaRect(points[:, ::-1].astype(np.float32)))            # (x, y)
+    dx, dy = max((corners[1] - corners[0], corners[2] - corners[1]), key=lambda s: abs(s[0]) - abs(s[1]))
+    norm = float(np.hypot(dx, dy))
+    return _direction((None, (float(dy) / norm, float(dx) / norm)))
+
+
+def _check_fit(points, origin, x_axis, z_axis, thickness: float, length: float, image_shape) -> float:
+    """Shared area of rectangle and sample / area covered by either (1 = same). ValueError if the
+    rectangle leaves the image or the value is below MIN_FIT."""
+    origin, along, up = np.asarray(origin), length * np.asarray(x_axis), thickness * np.asarray(z_axis)
+    corners = np.array([origin, origin + along, origin + along + up, origin + up])          # (y, x)
+    if (corners < -0.5).any() or (corners > np.asarray(image_shape) - 0.5).any():
+        raise ValueError("the frame would reach beyond the image")
+    # both areas drawn on a small grid: fast, and any shape of the outline is fine
+    factor = 512 / max(image_shape)
+    size = tuple(int(np.ceil(s * factor)) + 1 for s in image_shape)
+    masks = []
+    for polygon in (points, corners):
+        mask = np.zeros(size, np.uint8)
+        cv2.fillPoly(mask, [np.rint(polygon[:, ::-1] * factor).astype(np.int32)], 1)
+        masks.append(mask > 0)
+    fit = np.count_nonzero(masks[0] & masks[1]) / np.count_nonzero(masks[0] | masks[1])
+    if fit < MIN_FIT:
+        raise ValueError(f"the frame covers the sample badly ({fit:.0%}, needs {MIN_FIT:.0%})")
+    return fit
 
 
 def _direction(line) -> tuple[float, float]:
@@ -155,14 +229,3 @@ def _angle_between(a, b) -> float:
     """Angle in degrees between two directions (lines: 0 … 90°)."""
     cos = abs(a[0] * b[0] + a[1] * b[1])
     return float(np.degrees(np.arccos(min(1.0, cos))))
-
-
-def _intersection(line_a, line_b) -> tuple[float, float]:
-    """Intersection (y, x) of two lines given as (point, direction)."""
-    (ay, ax), (ady, adx) = line_a
-    (by, bx), (bdy, bdx) = line_b
-    det = adx * bdy - ady * bdx
-    if abs(det) < 1e-9:
-        raise ValueError("edges are parallel – no corner")
-    t = ((bx - ax) * bdy - (by - ay) * bdx) / det
-    return ay + t * ady, ax + t * adx
