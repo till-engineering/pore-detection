@@ -5,6 +5,10 @@
     Process > Binary > Fill Holes           pores inside the specimen belong to it
     + only the largest part is kept         one specimen per image (as sample.frame assumes)
 
+threshold_offset shifts the automatic threshold (0 = exactly ImageJ): negative = darker parts still
+belong to the specimen, positive = more becomes embedding medium. It can be set per image; the viewer
+offers it as a slider (live_param, preview).
+
 No smoothing, no size filter – these three steps, then the largest connected part. Other bright
 parts in the embedding medium are dropped: copies or snippets of the scale overlay in panoramas
 (only the read one is removed by sample.scale; filled, their bar and text would count as pores),
@@ -25,17 +29,34 @@ from ..core.step import RoiDetector
 class ImageJ(RoiDetector):
     """Specimen = bright part after ImageJ's "Default" auto threshold, holes filled, largest part."""
 
-    params = {}
+    params = {"threshold_offset": "shift of the automatic threshold in gray levels 0-255, 0 = as ImageJ, "
+                                  "- = more specimen, + = more embedding medium"}
+    image_params = {"threshold_offset"}
+    live_param = ("threshold_offset", -100, 100)
 
     def detect_roi(self, info, original):
+        gray, level = self._gray_and_level(original)
+        return _specimen(gray, level + self.threshold_offset)
+
+    def preview(self, original, size):
+        gray, level = self._gray_and_level(original)        # threshold of the full image, as in detect_roi
+        small = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        return lambda offset: _specimen(small, level + offset)
+
+    @staticmethod
+    def _gray_and_level(original: np.ndarray) -> tuple[np.ndarray, int]:
+        """8-bit gray image and its automatic threshold."""
         rgb8 = original if original.dtype == np.uint8 else (original >> 8).astype(np.uint8)
         # ImageJ: unweighted, rounded; (r + g + b) / 3 never ends in .5, so cv2's rounding is exact
         gray = cv2.transform(rgb8, np.full((1, 3), 1 / 3))
 
         histogram = cv2.calcHist([gray], [0], None, [256], [0, 256]).ravel().astype(np.int64)
-        level = _ij_default_threshold(histogram)
-        specimen = gray > level
-        return _largest_part(_fill_holes(specimen))
+        return gray, _ij_default_threshold(histogram)
+
+
+def _specimen(gray: np.ndarray, level: float) -> np.ndarray:
+    """Bright part, holes filled, largest part."""
+    return _largest_part(_fill_holes(gray > level))
 
 
 def _ij_default_threshold(histogram: np.ndarray) -> int:

@@ -530,12 +530,17 @@ Teil davon (werden noch geändert).
 | `label_steps` | `scratch` | Filter: Schleifriefen (lang, dünn, gerade) | wie V2 |
 | `label_steps` | `compactness` | Filter: Solidität | 0.40 |
 | `label_steps` | `roundness` | Filter: Rundheit über Fläche/Feret | 0.20 |
+| `label_steps` | `edge_distance` | Filter: Schwerpunkt näher als `min_distance_px` am Einbettmittel (umgesetzt 2026-12-22) | neu: 20 px |
 
 - Reihenfolge: Maskenschritte → Labeling → `min_size` → `merge_close` → `split_touching` → Filter
   → `pore_properties`.
+- `edge_distance`: gemessen vom Einbettmittel in die Probe. Große Poren, die nur in den Streifen ragen,
+  bleiben. Der Bildrand zählt nicht (dort geht die Probe weiter), der Maßstabskasten in der Probe auch nicht.
+  Die Probenfläche bleibt unverändert, der Streifen gehört also weiter zur Porosität. Aktiv in allen Configs mit
+  `imagej`, in den Relief-Configs auskommentiert.
 - Formwerte für die Filter (Achsen, Solidität, Feret …) aus `core/geometry.py`, **nur intern**
   als Entscheidungsgrundlage, nicht in der Ausgabe.
-- Weitere V2-Filter (max_area, extent, aspect_ratio, circularity, solidity, edge, edge_distance,
+- Weitere V2-Filter (max_area, extent, aspect_ratio, circularity, solidity, edge,
   contrast, intensity) nach Bedarf später als neue Datei.
 
 **3. Ausgabe** (`docs/output_format.md`)
@@ -887,6 +892,25 @@ Spannungsfelds sind dasselbe (ξ, ζ = 0 … 1).
 - **Grenze:** Erkennung, Vorverarbeitung und Filter werden nicht neu gerechnet. µm-Parameter dort
   (z. B. `edge_um`, `max_width_um`) bleiben mit dem erkannten Maßstab gerechnet. Ein Bild, das ohne
   Maßstab fehlgeschlagen ist, lässt sich so nicht retten.
+
+### 7.13 Einbettmittel im Viewer anpassen (beschlossen und umgesetzt 2026-12-22)
+
+Anlass: Die automatische Schwelle von `imagej` trifft den Probenrand nicht immer.
+
+- Neuer Parameter `threshold_offset` (Graustufen, 0 = genau ImageJ, - = mehr Probe, + = mehr Einbettmittel).
+- **Bedienung:** Der Chip des ROI-Verfahrens in der Kopfzeile ist ein Knopf und öffnet einen Schieberegler
+  (Pfeiltasten: eine Graustufe). Beim Ziehen ändert sich **nur das Einbettmittel, live**; Poren und Werte
+  bleiben. „Default“ = Wert der Config, „Cancel“ / Esc = alles wie vorher.
+- **OK** rechnet nur dieses Bild durch alle Stufen neu. Solange ist das Blättern gesperrt. Schlägt es
+  fehl (z. B. keine Probe mehr), bleibt das alte Ergebnis.
+- **Handkorrekturen bleiben:** Sie werden auf das neue Ergebnis wieder angewendet; was nichts mehr trifft,
+  entfällt (Hinweis in der Infozeile). Strg+Z nimmt Korrekturen zurück, nicht den Regler.
+- Der Wert gilt für das Bild und steht in `config_used.yaml` (`sample.roi.per_image`). Die Config im
+  Projektordner bleibt unverändert, ein neuer Lauf nimmt wieder deren Wert.
+- Die Vorschau rechnet auf dem Übersichtsbild (höchstens 2048 px) mit der Schwelle des vollen Bildes;
+  feine Ränder können minimal vom Ergebnis abweichen.
+- **Aufbau:** `RoiDetector.live_param` / `preview` (Verfahren) → `Session.roi_preview` / `set_roi`
+  (`core/corrections.py`) → `gui/viewer/roi_panel.py`. Der Viewer importiert weiter nichts aus `pore_detection`.
 
 ## 8. Ausgabe
 

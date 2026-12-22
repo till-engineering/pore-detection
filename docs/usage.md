@@ -69,6 +69,12 @@ Config im Log (ihren Inhalt im Reiter „Config“), `main.py` im Terminal.
 Jede Variante ist eine vollständige Pipeline, in der nur Vorverarbeitung, Detektion und
 Porenschritte geändert sind. Zum Vergleichen die finale Evaluation laufen lassen (unten).
 
+## Einbettmittel anpassen
+
+Im Viewer oben auf `imagej ▾` klicken und den Regler ziehen: links = mehr Probe, rechts = mehr
+Einbettmittel. Das Einbettmittel ändert sich live, erst „OK“ rechnet das Bild neu. Für alle Bilder:
+`threshold_offset` unter `sample.roi` in der Config setzen. Der Eintrag muss dort stehen (0 = wie ImageJ).
+
 ## U-Net einsetzen
 
 Das U-Net wird außerhalb dieses Projekts trainiert. Ein Modell ist ein Ordner mit `weights.pt` und

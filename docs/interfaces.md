@@ -1,6 +1,6 @@
 # Interfaces
 
-> Binding specification of all data passed between modules. Interface version: 0.18 (draft)
+> Binding specification of all data passed between modules. Interface version: 0.19 (draft)
 >
 > Rule: a module only receives and returns the types defined here. If a new method needs
 > data that is not defined here, this document and `core/types.py` are changed first.
@@ -41,6 +41,8 @@
 > Changes 0.17 → 0.18: optional `Step.title` (display name) and `Step.labels` (parameter -> display label),
 > both for the launcher only; `MethodInfo.title` / `labels` fall back to the name ("pore_index" -> "Pore index").
 > Optional `Step.launcher_on` (default True): the launcher's switch of an evaluation module / plot is on at start.
+> Changes 0.18 → 0.19: optional `RoiDetector.live_param` + `preview()`: one parameter of the ROI method the
+> viewer offers as a slider with live preview. `sample.roi` now also uses `for_image()` (`per_image`).
 
 ---
 
@@ -213,6 +215,8 @@ class Step:
 # --- sample: always on the original image, whole image, not tileable ---
 class RoiDetector(Step):
     def detect_roi(self, info: ImageInfo, original: ndarray) -> ndarray: ...          # (H, W) bool
+    live_param: tuple[str, int, int] | None = None    # optional: (parameter, lowest, highest), see 3.0.1
+    def preview(self, original: ndarray, size: tuple[int, int]) -> Callable: ...      # only with live_param
 
 class ScaleDetector(Step):
     def detect_scale(self, info: ImageInfo, original: ndarray) -> ScaleResult: ...
@@ -286,6 +290,15 @@ class Plot(Step):
   `img_01_hoehe.tif`).
 - `core` calls `step.for_image(<image key>)` for every image (also for manual corrections): a new
   instance with these values, so `__init__` runs again with them. The step itself needs no extra code.
+
+### 3.0.1 Slider in the viewer (`RoiDetector.live_param`)
+
+- `live_param = (parameter, lowest, highest)`: one number (also in `image_params`) the viewer offers as a
+  slider. Without it, or if the config of the run has no such key, the chip of the method is no button.
+- `preview(original, size)` returns a function `value -> mask` (bool, reduced to `size` = (width, height)).
+  Slow work is done once in `preview`; the returned function runs at every move of the slider. The
+  mask should match `detect_roi` with that value except for the reduced size.
+- On OK `core` computes the image again with that value and stores it as `sample.roi.per_image`.
 
 ### 3.1 CPU and GPU path
 

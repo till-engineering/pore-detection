@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QShortcut, QTransform
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFormLayout, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
@@ -22,11 +22,12 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFormLayout, QF
 
 from . import icons, style
 from .check import CheckWindow
-from .data import MANUAL, Image, Run, apply_state, load_image
+from .data import MANUAL, ROI_STAGE, Image, Run, apply_state, load_image
 from .image_view import ImageView
 from .loupe import Loupe, loupe_box
-from .render import Layers, colorbar, compose, frame_graphics, heatmap, outline, shrink
+from .render import Layers, colorbar, compose, frame_graphics, heatmap, outline, shrink, stretch_part
 from .plot_view import PlotView
+from .roi_panel import RoiPanel
 from .scale_check import ScaleCheck, scale_crop_box
 
 # key figures shown as tiles: (column of images.json, label, unit) – fixed on purpose (PLAN.md 7.2)
@@ -157,6 +158,7 @@ class _Signals(QObject):
     loaded = Signal(int, object)            # image index, Future[Image] (emitted from the loader thread)
     corrected = Signal(int, object)         # image index, Future[State] (emitted from the correction thread)
     plots_drawn = Signal(int, object)       # image index, Future[plots] after the check window
+    roi_ready = Signal(object, object)      # shown Image, Future[(value, preview function)] of the ROI slider
 
 
 class ViewerWindow(QMainWindow):
@@ -174,6 +176,10 @@ class ViewerWindow(QMainWindow):
         self.tool: str | None = None
         self.selected_rejected = False      # the selected pore is a rejected one
         self._heat = None                   # (image, pixmap, transform, low, high) of the stress layer
+        self.roi_chip: QPushButton | None = None    # chip of the ROI method if it has a slider
+        self.roi_mask_of = None             # ROI slider: value -> sample mask in overview size
+        self.roi_mask: np.ndarray | None = None     # previewed sample mask, None = the one of the result
+        self.roi_running = False            # the shown image is computed again (no browsing meanwhile)
         dirs = [results_dirs] if isinstance(results_dirs, (str, Path)) else list(results_dirs)
         self.runs = [Run.load(path) for path in dirs]
         # one entry per image of all IDs: (run number, index in its run); the viewer index points here
@@ -191,6 +197,7 @@ class ViewerWindow(QMainWindow):
         self.signals.loaded.connect(self._on_loaded)
         self.signals.corrected.connect(self._on_corrected)
         self.signals.plots_drawn.connect(self._on_plots_drawn)
+        self.signals.roi_ready.connect(self._on_roi_ready)
 
         # theme from config.gui (no toggle); the system scheme comes back when the viewer closes
         self.hints = QApplication.styleHints()
@@ -222,12 +229,18 @@ class ViewerWindow(QMainWindow):
         layout.addWidget(self._build_header())
         layout.addWidget(page, stretch=1)
         self.setCentralWidget(central)
+        self.roi_panel = RoiPanel(central)
+        # moving the slider only asks for a new preview: drawn once per pass of the event loop
+        self.roi_timer = QTimer(self, singleShot=True, interval=0, timeout=self._draw_roi_preview)
+        self.roi_panel.moved.connect(lambda _: self.roi_timer.start())
+        self.roi_panel.accepted.connect(self._apply_roi)
+        self.roi_panel.cancelled.connect(self._close_roi)
         self._apply_theme()
 
         for key, step in ((Qt.Key.Key_Left, -1), (Qt.Key.Key_Right, 1)):
-            QShortcut(QKeySequence(key), self, activated=lambda s=step: self.show_image(self._index() + s))
+            QShortcut(QKeySequence(key), self, activated=lambda s=step: self._arrow_key(s))
         QShortcut(QKeySequence.StandardKey.Undo, self, activated=self._undo)
-        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=lambda: self._set_tool(None))
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
         QShortcut(QKeySequence(Qt.Key.Key_Backspace), self, activated=self.view.remove_frame_point)
 
         if self.entries:
@@ -282,6 +295,7 @@ class ViewerWindow(QMainWindow):
 
     def _fill_chain(self) -> None:
         """Main methods of the shown ID as chips."""
+        self.roi_chip = None
         while self.chain_row.count():
             widget = self.chain_row.takeAt(0).widget()
             if widget is not None:
@@ -289,9 +303,15 @@ class ViewerWindow(QMainWindow):
         for i, (title, entry) in enumerate(self.run.chain()):
             if i:
                 self.chain_row.addWidget(QLabel("→", objectName="arrow"))
-            chip = QLabel(str(entry.get("name", "?")), objectName="chip")
+            adjustable = title == ROI_STAGE and getattr(self.corrections, "roi_setting", None) is not None
+            if adjustable:                  # opens the slider (PLAN.md 7.13)
+                chip = self.roi_chip = QPushButton(f"{entry['name']} ▾", objectName="chip")
+                chip.setCheckable(True)
+                chip.clicked.connect(self._toggle_roi)
+            else:
+                chip = QLabel(str(entry.get("name", "?")), objectName="chip")
             params = "\n".join(f"{k}: {v}" for k, v in entry.items() if k != "name") or "no parameters"
-            chip.setToolTip(f"{title}\n{params}")
+            chip.setToolTip(f"{title}\n{params}" + ("\n\nclick: adjust the embedding medium" if adjustable else ""))
             self.chain_row.addWidget(chip)
 
     def _enter_run(self, run_no: int) -> None:
@@ -617,8 +637,9 @@ class ViewerWindow(QMainWindow):
 
     def show_image(self, index: int) -> None:
         """index: position in the images of all IDs (self.entries)."""
-        if not 0 <= index < len(self.entries):
+        if not 0 <= index < len(self.entries) or self.roi_running:
             return
+        self._close_roi()
         self.index, self.image, self.selected, self.selected_rejected = index, None, 0, False
         self.session = None                 # opened again on first use (the store keeps the corrections)
         run_no, local = self.entries[index]
@@ -692,7 +713,7 @@ class ViewerWindow(QMainWindow):
 
     def _layers(self) -> Layers:
         return Layers(base="original", pores=self.pores_check.isChecked(),
-                      embedding=self.embedding_check.isChecked(), rejected=self.rejected_row.check.isChecked(),
+                      embedding=self.embedding_check.isChecked() or self.roi_mask is not None, rejected=self.rejected_row.check.isChecked(),
                       removed=self.removed_row.check.isChecked(), added=self.added_row.check.isChecked(),
                       opacity=self.opacity.value() / 100)
 
@@ -705,12 +726,13 @@ class ViewerWindow(QMainWindow):
         image = self.image
         if image is None:
             return
-        rgb = compose(image.overview, image.overview_masks, image.overview_roi, self._layers())
+        sample = image.overview_roi if self.roi_mask is None else self.roi_mask
+        rgb = compose(image.overview, image.overview_masks, sample, self._layers())
         self.view.set_image(rgb, (image.shape[1], image.shape[0]), fit)
 
     def _update_detail_source(self) -> None:
         """Full resolution of the visible part while zoomed in."""
-        image, layers = self.image, self._layers()
+        image, layers, preview = self.image, self._layers(), self.roi_mask
         if image is None:
             self.view.set_detail_source(None)
             return
@@ -718,8 +740,9 @@ class ViewerWindow(QMainWindow):
         def detail(top, bottom, left, right, out_w, out_h):
             size = (out_w, out_h)
             masks = {name: shrink(mask, size) for name, mask in image.status_masks(top, bottom, left, right).items()}
-            return compose(shrink(image.original_crop(top, bottom, left, right), size), masks,
-                           shrink(image.roi[top:bottom, left:right], size), layers)
+            sample = (shrink(image.roi[top:bottom, left:right], size) if preview is None
+                      else stretch_part(preview, image.shape, (top, bottom, left, right), size))
+            return compose(shrink(image.original_crop(top, bottom, left, right), size), masks, sample, layers)
         self.view.set_detail_source(detail)
 
     def _update_info(self) -> None:
@@ -868,6 +891,10 @@ class ViewerWindow(QMainWindow):
         """Activate a correction tool; the active one again (or Esc) = back to selecting."""
         if tool == self.tool or self.corrections is None:
             tool = None
+        if tool is not None and self.roi_running:
+            tool = None                     # the pores are about to change
+        elif tool is not None:
+            self._close_roi()
         self.tool = tool
         self._clear_hover()
         for key, b in self.tool_buttons.items():
@@ -885,17 +912,99 @@ class ViewerWindow(QMainWindow):
 
     def _correct(self, action: str, *args) -> None:
         """Run one action of the correction session in the background (session opened on first use)."""
-        if self.corrections is None or self.image is None:
+        if self.corrections is None or self.image is None or self.roi_running:
             return
-        index, name, store = self.index, self.image.name, self.corrections
+        self._close_roi()                   # e.g. undo while the slider is open
+        index = self.index
         self.info_label.setText("correcting …" if self.session is not None else "preparing corrections …")
+        future = self._in_session(action, *args)
+        future.add_done_callback(lambda f: self.signals.corrected.emit(index, f))
+
+    def _in_session(self, action: str, *args) -> Future:
+        """Call a method of the correction session of the shown image in the background."""
+        name, store = self.image.name, self.corrections
 
         def job():
             if self.session is None or self.session.store is not store or self.session.image != name:
                 self.session = store.session(name)
             return getattr(self.session, action)(*args)
-        future = self.worker.submit(job)
+        return self.worker.submit(job)
+
+    # ------------------------------------------------------------------ ROI setting (PLAN.md 7.13)
+
+    def _arrow_key(self, step: int) -> None:
+        """Arrow left / right: browse; with the slider open one gray level."""
+        if self.roi_panel.isVisible():
+            self.roi_panel.slider.setValue(self.roi_panel.slider.value() + step)
+        else:
+            self.show_image(self._index() + step)
+
+    def _escape(self) -> None:
+        self._close_roi()
+        self._set_tool(None)
+
+    def _toggle_roi(self) -> None:
+        """Chip of the ROI method: open the slider, or close it without a change."""
+        if self.roi_panel.isVisible() or self.image is None or self.roi_running:
+            self._close_roi()
+            return
+        self._set_tool(None)
+        self.roi_chip.setChecked(True)
+        self.roi_panel.open_below(self.roi_chip, self.corrections.roi_setting)
+        image = self.image
+        future = self._in_session("roi_preview", (image.overview.shape[1], image.overview.shape[0]))
+        future.add_done_callback(lambda f: self.signals.roi_ready.emit(image, f))
+
+    def _on_roi_ready(self, image: Image, future: Future) -> None:
+        if image is not self.image or not self.roi_panel.isVisible():
+            return                          # closed or browsed on meanwhile
+        try:
+            value, self.roi_mask_of = future.result()
+        except Exception as error:
+            self._close_roi()
+            self.info_label.setText(f"embedding medium cannot be adjusted: {error}")
+            return
+        self.roi_panel.set_ready(value)
+        self._draw_roi_preview()
+
+    def _draw_roi_preview(self) -> None:
+        """Only the embedding medium for the slider's value; pores and values stay as they are."""
+        if self.roi_mask_of is None or self.image is None:
+            return
+        self.roi_mask = self.roi_mask_of(self.roi_panel.slider.value())
+        self._layers_changed()
+
+    def _close_roi(self) -> None:
+        """Close the slider without a change: the embedding medium of the result again."""
+        if self.roi_running:                # OK was pressed: the preview stays until the result is there
+            if self.roi_chip is not None:
+                self.roi_chip.setChecked(False)
+            return
+        self.roi_panel.hide()
+        self.roi_timer.stop()
+        if self.roi_chip is not None:
+            self.roi_chip.setChecked(False)
+        self.roi_mask_of = None
+        if self.roi_mask is not None:
+            self.roi_mask = None
+            self._layers_changed()
+
+    def _apply_roi(self, value: int) -> None:
+        """OK: compute the image again; the preview stays visible until the result arrives."""
+        self.roi_timer.stop()
+        self._draw_roi_preview()
+        self.roi_panel.hide()
+        self._set_roi_running(True)
+        self.info_label.setText("computing the image again …")
+        index = self.index
+        future = self._in_session("set_roi", value)
         future.add_done_callback(lambda f: self.signals.corrected.emit(index, f))
+
+    def _set_roi_running(self, running: bool) -> None:
+        self.roi_running = running
+        self.check_button.setEnabled(not running)
+        self.prev_button.setEnabled(not running and self.index > 0)
+        self.next_button.setEnabled(not running and self.index < len(self.entries) - 1)
 
     def _set_scale(self) -> None:
         """Scale typed in by hand (µm/px, comma or point): a correction like the others."""
@@ -914,6 +1023,9 @@ class ViewerWindow(QMainWindow):
         self._correct("reset")
 
     def _on_corrected(self, index: int, future: Future) -> None:
+        if self.roi_running:                # nothing else runs meanwhile: this is its result
+            self._set_roi_running(False)
+            self._close_roi()               # preview off; after an error the old result is shown again
         try:
             state = future.result()
         except ValueError as error:         # e.g. frame clicks that give no rectangle: nothing changed
@@ -924,6 +1036,8 @@ class ViewerWindow(QMainWindow):
             return
         run_no, local = self.entries[index]
         self.runs[run_no].set_row(local, state.row)
+        if state.roi is not None:
+            self.runs[run_no].read_config()
         cached = self.loading.get(index)
         image = self.image if index == self.index and self.image is not None else (
             cached.result() if cached is not None and cached.done() and not cached.exception() else None)
@@ -948,6 +1062,8 @@ class ViewerWindow(QMainWindow):
         gone = self.selected and not (image.pore_labels(self.selected_rejected) == self.selected).any()
         self._select(0 if gone else self.selected, rejected=self.selected_rejected)
         self._update_info()
+        if state.dropped:
+            self.info_label.setText(f"{state.dropped} manual corrections no longer fit the new result and were dropped")
         if not state.hit:
             self.info_label.setText("nothing hit – click closer to a pore" if self.tool else "nothing to undo")
 
@@ -1158,6 +1274,7 @@ class ViewerWindow(QMainWindow):
         loaded again if something was corrected."""
         if self.image is None:
             return
+        self._close_roi()
         self._set_tool(None)
         self.worker.submit(lambda: None).result()      # a running correction of the viewer first
         accent = (style.DARK if self.dark else style.LIGHT)["accent"]

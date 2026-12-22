@@ -62,12 +62,12 @@ def prepare_results_dir(output_dir: Path, image_id: str) -> Path:
         (results_dir / name).unlink(missing_ok=True)
     for folder in results_dir.glob(f"{image_id}_*"):
         if folder.is_dir():
-            _remove_program_files(folder)
+            remove_program_files(folder)
     write_plots(results_dir, {})            # plots over the ID
     return results_dir
 
 
-def _remove_program_files(folder: Path) -> None:
+def remove_program_files(folder: Path) -> None:
     """Delete the result files of one image folder, and the folder if it is empty then."""
     for file in folder.iterdir():
         if file.is_file() and (file.name in _IMAGE_FILES or file.suffix in MODULE_IMAGE_SUFFIXES):
@@ -93,11 +93,15 @@ def write_image(results_dir: Path, info: ImageInfo, original: np.ndarray, labels
     folder = results_dir / info.name
     folder.mkdir(exist_ok=True)  # may still hold files of the user
     try:
-        _imwrite(folder / ROI_MASK_TIF, roi_mask.view(np.uint8) * np.uint8(255), TIFF_FAST)
+        write_roi_mask(folder, roi_mask)
         write_pores(folder, original, labels, rejected_labels, rejected, per_pore, images, save_full_overlay)
     except BaseException:
-        _remove_program_files(folder)
+        remove_program_files(folder)
         raise
+
+
+def write_roi_mask(folder: Path, roi_mask: np.ndarray) -> None:
+    _imwrite(folder / ROI_MASK_TIF, roi_mask.view(np.uint8) * np.uint8(255), TIFF_FAST)
 
 
 def write_pores(folder: Path, original: np.ndarray, labels: np.ndarray, rejected_labels: np.ndarray,
@@ -211,12 +215,21 @@ def overlay(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 def _imwrite(path: Path, image: np.ndarray, options: list[int]) -> None:
     """Write RGB or single-channel images; works with non-ASCII paths."""
+    _encode(path.suffix, image, options).tofile(path)
+
+
+def encode_tif(image: np.ndarray) -> bytes:
+    """The bytes _imwrite would write to a .tif (label images kept in memory by the corrections)."""
+    return _encode(".tif", image, TIFF_FAST).tobytes()
+
+
+def _encode(suffix: str, image: np.ndarray, options: list[int]) -> np.ndarray:
     if image.ndim == 3:
         image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
-    ok, data = cv2.imencode(path.suffix, image, options)
+    ok, data = cv2.imencode(suffix, image, options)
     if not ok:
-        raise OSError(f"cannot encode {path}")
-    data.tofile(path)
+        raise OSError(f"cannot encode a {suffix} image")
+    return data
 
 
 def _json_list(column: pd.Series) -> list:

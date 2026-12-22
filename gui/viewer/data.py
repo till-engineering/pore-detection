@@ -33,6 +33,7 @@ PLOTS_DIR = "plots"         # in the image folder: <plot name>.png
 MANUAL = "manual"           # filter name of pores rejected by hand
 
 OVERVIEW_MAX_PX = 2048      # long edge of the overview computed for the whole-image view
+ROI_STAGE = "sample (ROI)"  # title of the ROI method in Run.chain()
 MISSING_GRAY = 128          # base image if the original cannot be read any more
 
 
@@ -96,7 +97,12 @@ class Run:
     def chain(self) -> list[tuple[str, dict]]:
         """Main methods: scale -> sample -> detector."""
         c = self.config
-        return [("scale", c["sample"]["scale"]), ("sample (ROI)", c["sample"]["roi"]), ("detection", c["detection"])]
+        return [("scale", c["sample"]["scale"]), (ROI_STAGE, c["sample"]["roi"]), ("detection", c["detection"])]
+
+    def read_config(self) -> None:
+        """config_used.yaml again: changed after another ROI setting for one image."""
+        self.config_text = (self.results_dir / CONFIG_USED).read_text(encoding="utf-8")
+        self.config = yaml.safe_load(self.config_text)
 
     def row(self, index: int) -> dict:
         return self._rows[index] if index in self._rows else self.images.iloc[index].to_dict()
@@ -318,6 +324,9 @@ def apply_state(image: Image, state) -> None:
     image.scale = Scale.from_row(state.row)          # may be set by hand as well
     if getattr(state, "images", None) is not None:    # images of the evaluation modules after the change
         image.stress_map = state.images.get(Path(STRESS_FIELD_TIF).stem)
+    if getattr(state, "roi", None) is not None:       # other ROI setting (PLAN.md 7.13)
+        image.roi = state.roi
+        image.overview_roi = shrink_mask(state.roi, (image.overview.shape[1], image.overview.shape[0]))
     image._boxes.clear()
     update_overview(image)
 

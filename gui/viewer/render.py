@@ -149,6 +149,16 @@ def shrink(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
 
+def stretch_part(overview_mask: np.ndarray, full_shape: tuple[int, int], part: tuple[int, int, int, int],
+                 size: tuple[int, int]) -> np.ndarray:
+    """Part (top, bottom, left, right in full image px) of an overview mask as (width, height)."""
+    top, bottom, left, right = part
+    rows = (top + (np.arange(size[1]) + 0.5) * (bottom - top) / size[1]) * overview_mask.shape[0] / full_shape[0]
+    columns = (left + (np.arange(size[0]) + 0.5) * (right - left) / size[0]) * overview_mask.shape[1] / full_shape[1]
+    return overview_mask[np.ix_(np.minimum(rows.astype(int), overview_mask.shape[0] - 1),
+                                np.minimum(columns.astype(int), overview_mask.shape[1] - 1))]
+
+
 def to_pixmap(rgb: np.ndarray) -> QPixmap:
     rgb = np.ascontiguousarray(rgb)
     height, width = rgb.shape[:2]

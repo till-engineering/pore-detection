@@ -121,6 +121,8 @@ postprocessing:
       # min_solidity: 0.40
     # - name: roundness       # roundness 4A/(pi feret²): gas pores > 0.7, cavities down to 0.2
       # min_roundness: 0.20
+    # - name: edge_distance   # pores next to the embedding medium (needs a sample.roi that finds it)
+      # min_distance_px: 20
     - name: pore_properties # area_px2 per pore
 
 evaluation:                 # any number of independent modules

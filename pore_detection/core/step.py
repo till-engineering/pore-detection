@@ -16,6 +16,8 @@ Optional, checked by core with hasattr():
     Evaluator.finalize(per_image, per_pore)              values over the whole ID
 """
 
+from typing import Callable
+
 import numpy as np
 import pandas as pd
 
@@ -66,8 +68,17 @@ class Step:
 # --- sample: always on the original image, whole image, not tileable ---
 
 class RoiDetector(Step):
+    # optional: one number the viewer lets the user drag with a live preview, (parameter, lowest, highest);
+    # the parameter must be in image_params (it is set per image). Needs preview().
+    live_param: tuple[str, int, int] | None = None
+
     def detect_roi(self, info: ImageInfo, original: np.ndarray) -> np.ndarray:
         """(H, W) bool, True = sample."""
+        raise NotImplementedError
+
+    def preview(self, original: np.ndarray, size: tuple[int, int]) -> Callable[[float], np.ndarray]:
+        """Only with live_param: value of the parameter -> sample mask (bool) reduced to size (width,
+        height). Slow work belongs here, the returned function is called while the slider moves."""
         raise NotImplementedError
 
 

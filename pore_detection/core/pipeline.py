@@ -106,6 +106,11 @@ class _Done:
     row: dict
     write: Callable[[], None]
     layout: dict[str, str | None]   # its per-image columns -> sheet of the results Excel
+    labels: np.ndarray              # full image size, as written
+    rejected_labels: np.ndarray
+    rejected: pd.DataFrame
+    roi_mask: np.ndarray
+    per_pore: pd.DataFrame
 
 
 def run(config: Config, input_path=None, output_dir=None,
@@ -128,10 +133,7 @@ def run(config: Config, input_path=None, output_dir=None,
     if steps.plots and not plotting.available():
         raise RunAborted("plots are configured but matplotlib is not installed "
                          "(pip install -r requirements.txt, or remove the plots from config.yaml)")
-    gpu_wanted = any(step.tileable and tiling.gpu_path(step) for step in steps.filters + [steps.detector] + steps.mask_steps)
-    device = select_device(config.runtime.device, gpu_wanted)
-    gpu = tiling.Gpu(config.runtime.gpu_memory_fraction, config.runtime.tile_batch_size) if device == "cuda" else None
-    threads = os.cpu_count() if config.runtime.threads == "auto" else config.runtime.threads
+    device, gpu, threads = _resources(config, steps)
     if not folders:
         return _run_id(config, steps, input_dir, output_dir, device, gpu, threads, progress, cancel, start)
 
@@ -172,6 +174,27 @@ def run(config: Config, input_path=None, output_dir=None,
     duration = time.perf_counter() - start
     log.info("%d ID folders: %d images succeeded, %d failed (%.1f s)", len(folders), succeeded, failed, duration)
     return RunResult(succeeded, failed, errors, output_dir, duration, cancelled, device, id_results)
+
+
+def _resources(config: Config, steps: _Steps) -> tuple[str, tiling.Gpu | None, int]:
+    """(device, GPU settings or None, number of threads) for the configured methods."""
+    gpu_wanted = any(step.tileable and tiling.gpu_path(step) for step in steps.filters + [steps.detector] + steps.mask_steps)
+    device = select_device(config.runtime.device, gpu_wanted)
+    gpu = tiling.Gpu(config.runtime.gpu_memory_fraction, config.runtime.tile_batch_size) if device == "cuda" else None
+    threads = os.cpu_count() if config.runtime.threads == "auto" else config.runtime.threads
+    return device, gpu, threads
+
+
+def compute_image(config: Config, steps: _Steps, recording: io.Recording, results_dir: Path,
+                  loaded: tuple[ImageInfo, np.ndarray, np.ndarray]) -> _Done:
+    """One already loaded image through all stages again, nothing is written (viewer: other ROI
+    setting for this image, see corrections.py). ValueError if a stage fails."""
+    _device, gpu, threads = _resources(config, steps)
+    with ThreadPoolExecutor(threads, thread_name_prefix="tile") as pool:
+        try:
+            return _process_image(config, steps, lambda: loaded, recording, results_dir, pool, gpu, lambda stage: None)
+        except _ImageFailed as failure:
+            raise ValueError(f"{failure.stage} / {failure.method}: {failure}") from failure
 
 
 def _run_id(config: Config, steps: _Steps, input_dir: Path, output_dir: Path, device: str, gpu: tiling.Gpu | None,
@@ -286,7 +309,7 @@ def _process_image(config: Config, steps: _Steps, load: Callable[[], tuple[Image
         # both sample methods only read the sample view: the scale runs in parallel with the ROI
         scale_future = pool.submit(steps.scale.detect_scale, info, sample_view)
         at("sample.roi", steps.roi)
-        roi_mask = steps.roi.detect_roi(info, sample_view)
+        roi_mask = steps.roi.for_image(recording.key).detect_roi(info, sample_view)
         del sample_view
         at("sample.scale", steps.scale)
         scale = scale_future.result()
@@ -363,7 +386,8 @@ def _process_image(config: Config, steps: _Steps, load: Callable[[], tuple[Image
                            per_pore, images, config.output.save_full_overlay)
         picture = lambda: plotting.sample_picture(drawing, full_labels, frame)      # noqa: E731 – only if needed
         writer.write_plots(results_dir / info.name, plotting.render(steps.plots, row, per_pore, picture))
-    return _Done(info.name, row, write, excel_layout(steps.evaluators, results))
+    return _Done(info.name, row, write, excel_layout(steps.evaluators, results), full_labels, full_rejected,
+                 pores.rejected, roi_mask, per_pore)
 
 
 SCORE_BAND_PX = 1024     # rows per step of pore_scores (bounded memory on large images)

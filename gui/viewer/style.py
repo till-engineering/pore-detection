@@ -34,6 +34,10 @@ def stylesheet(c: dict) -> str:
                   font-size: 12pt; color: {c['muted']}; }}
     #chip {{ border: 1px solid {c['line']}; border-radius: 11px; padding: 2px 10px;
              background: {c['surface2']}; font-size: 9pt; }}
+    QPushButton#chip {{ border-radius: 10px; min-height: 18px; padding: 1px 10px; }}
+    QPushButton#chip:hover, QPushButton#chip:checked {{ border-color: {c['accent']}; color: {c['accent']}; }}
+    QPushButton#chip:checked {{ background: {c['accent_soft']}; font-weight: 400; }}
+    #roiPanel {{ background: {c['surface']}; border: 1px solid {c['accent']}; border-radius: 9px; }}
     #arrow {{ color: {c['faint']}; }}
 
     #card {{ background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 10px; }}

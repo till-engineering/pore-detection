@@ -154,6 +154,11 @@ Made in the viewer (PLAN.md 7.3) and written straight into the current results: 
 (`labels.tif`, `rejected_labels.tif`, `rejected.json`, `pores.json`, `mask.tif`), `images.json`, the
 Excel file and `id_values.json`. A new run starts again from the automatic result and deletes them.
 
+Another ROI setting for one image (slider in the viewer, PLAN.md 7.13) is no correction: the image is
+computed again and all its files are written anew (also `roi_mask.tif`), the corrections are applied
+again. The value is recorded in `config_used.yaml`:
+`sample.roi.per_image: {<image key>: {threshold_offset: -15}}`.
+
 `corrections.json` (column-free object, coordinates in pixels of the full image):
 
 ```json
@@ -185,5 +190,5 @@ were counted), `hand` the status set by a click (id, filter and reason or `null`
 with a pixel outside it, `step` the number of the next action, `top_id` the highest id ever given
 to a drawn pore (an id is never given twice, so a drawn pore never gets the detector score of a
 swallowed one). `corrections` also keeps the
-corrections of earlier viewer sessions (they cannot be undone any more). Older files have only
+corrections of earlier viewer sessions (they cannot be undone any more, except after another ROI setting). Older files have only
 `added` / `removed` / `drawn`; they are taken over as far as possible.

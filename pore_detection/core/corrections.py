@@ -17,6 +17,11 @@ Tools (coordinates in pixels of the full image):
                     changed by hand
     set_scale(um_per_px)  scale set by hand: replaces the detected one for the evaluation (values in
                     µm, frame columns); detection and filters keep the result of the run
+    set_roi(value)  not a correction but another setting of the ROI method for this image
+                    (RoiDetector.live_param, PLAN.md 7.13): the image runs through all stages again,
+                    then the corrections made so far are applied to the new result; those that hit
+                    nothing any more are dropped. The value is kept in config_used.yaml (per_image).
+                    roi_preview() delivers the sample mask for the slider without computing anything else
     undo(), reset() the last / all corrections of the image are taken back
 
 A pore is addressed by a point (within SEARCH_RADIUS_PX), as in Pore_Detection_V2. After every
@@ -41,8 +46,8 @@ import yaml
 from . import geometry, io, plotting, registry, writer
 from .config import Config
 from .manual_frame import FRAME_FILTER, FRAME_REASON, frame_from_clicks, outside
-from .pipeline import (CORE_EXCEL, FRAME_COLUMNS, _bounding_box, _check_scale, _finalize, _merge_results,
-                       add_scores, excel_layout, frame_columns, frame_from_columns, write_id_plots)
+from .pipeline import (CORE_EXCEL, FRAME_COLUMNS, _bounding_box, _check_scale, _finalize, _merge_results, _Done, _Steps,
+                       add_scores, compute_image, excel_layout, frame_columns, frame_from_columns, write_id_plots)
 from .types import FrameMissing, ImageContext, LabeledPores, SampleFrame
 
 MANUAL = "manual"               # filter name of pores rejected by hand
@@ -70,6 +75,12 @@ class Correction:
         if self.points:
             data["points"] = [[round(float(px), 2), round(float(py), 2)] for px, py in self.points]
         return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Correction":
+        """Back from corrections.json (to_dict)."""
+        return cls(data["action"], float(data.get("x", 0.0)), float(data.get("y", 0.0)),
+                   tuple((float(px), float(py)) for px, py in data.get("points", [])), data.get("um_per_px"))
 
     @classmethod
     def outline(cls, action: str, points) -> "Correction":
@@ -132,6 +143,20 @@ class State:
     plots: dict[str, bytes] | None = None   # PNG per plot after a change; None = unchanged (files on disk)
     images: dict[str, np.ndarray] | None = None     # images of the evaluation modules after a change
                                                     # (e.g. stress_field); None = unchanged (files on disk)
+    roi: np.ndarray | None = None   # sample mask after set_roi; None = unchanged
+    dropped: int = 0                # set_roi: corrections that no longer fit the new result
+
+
+@dataclass(frozen=True)
+class RoiSetting:
+    """The one number of the ROI method that can be changed per image (RoiDetector.live_param)."""
+
+    method: str
+    param: str
+    description: str
+    low: int
+    high: int
+    default: float                  # value of the run for images without a value of their own
 
 
 class Corrections:
@@ -145,6 +170,8 @@ class Corrections:
         self.value_steps = [step for step in (registry.create("postprocessing.label_steps", e)
                                               for e in config.postprocessing.label_steps)
                             if not step.changes_pores]
+        self.roi_setting = _roi_setting(config)     # None: the ROI method has none / not in this run's config
+        self._steps: _Steps | None = None           # all methods, only made for set_roi (kept: e.g. a loaded U-Net)
         self.evaluators = [registry.create("evaluation", e) for e in config.evaluation]
         self.plots = [registry.create("plots", e) for e in config.plots]
         self.layout: dict[str, str | None] = dict(CORE_EXCEL)   # column -> sheet of the results Excel
@@ -165,6 +192,13 @@ class Corrections:
     def session(self, image: str) -> "Session":
         self.flush()                                # the files of the image must be complete
         return Session(self, image)
+
+    def _compute(self, config: Config, recording: io.Recording, loaded) -> _Done:
+        """The image through all stages with `config` (only its sample.roi differs from the run)."""
+        if self._steps is None:
+            self._steps = _Steps.from_config(config)
+        self._steps.roi = registry.create("sample.roi", config.sample.roi)
+        return compute_image(config, self._steps, recording, self.results_dir, loaded)
 
     def flush(self) -> None:
         """Wait until all files are written; raises the first write error. Any thread."""
@@ -201,6 +235,8 @@ class Session:
         draw_path = self.row.get("draw_path")
         draw_path = Path(draw_path) if isinstance(draw_path, str) else path    # older runs: the original
         self.drawing = self.original if draw_path == path else io.load_image(draw_path, self.info.image_id)[1]
+        self.recording_name = recording
+        self.sample_view: np.ndarray | None = None  # image the ROI is detected on, loaded on first use
         self.roi = _read(self.folder / writer.ROI_MASK_TIF, cv2.IMREAD_GRAYSCALE) > 0
         self.top, self.bottom, self.left, self.right = _bounding_box(self.roi)
         rejected = _rejected_dict(writer.read_table(self.folder / writer.REJECTED_JSON))
@@ -253,6 +289,83 @@ class Session:
             raise ValueError("the scale must be a positive number of µm per px")
         return self._do(Correction("scale", 0.0, 0.0, um_per_px=value))
 
+    # --- setting of the ROI method (PLAN.md 7.13) ---
+
+    def roi_value(self) -> float:
+        """Value of the ROI setting this image was computed with."""
+        setting = self.store.roi_setting
+        own = self.store.config.sample.roi.to_dict().get("per_image", {}).get(self.key, {})
+        return own.get(setting.param, setting.default)
+
+    def roi_preview(self, size: tuple[int, int]):
+        """(value now, function value -> sample mask reduced to size (width, height)), as the run would
+        find it: without the scale overlay."""
+        step = registry.create("sample.roi", self.store.config.sample.roi).for_image(self.key)
+        mask_of = step.preview(self._sample_view(), size)
+        box = self.row.get("scale_box_px")
+        overlay = None
+        if isinstance(box, (list, tuple)):
+            fy, fx = size[1] / self.info.height_px, size[0] / self.info.width_px
+            overlay = np.s_[int(box[0] * fy):int(np.ceil(box[1] * fy)), int(box[2] * fx):int(np.ceil(box[3] * fx))]
+
+        def preview(value: float) -> np.ndarray:
+            mask = mask_of(value)
+            if overlay is not None:
+                mask[overlay] = False
+            return mask
+        return self.roi_value(), preview
+
+    def set_roi(self, value: float) -> State:
+        """Compute the image again with another value of the ROI setting and apply the corrections made
+        so far again. ValueError if a stage fails (e.g. no sample left): nothing changes."""
+        store = self.store
+        with store.lock:
+            if value == self.roi_value():
+                return replace(self._unchanged(), hit=True)
+            sample_view = self._sample_view()
+            config = _with_roi_value(store.config, store.roi_setting, self.key, value)
+            done = store._compute(config, self._recording(), (self.info, self.original, sample_view))
+            corrections = [Correction.from_dict(c) for c in self._all_corrections()]
+
+            store.config = config
+            writer.write_config(store.results_dir, config.to_dict())
+            self.row, self.roi = done.row, done.roi_mask
+            self.top, self.bottom, self.left, self.right = _bounding_box(self.roi)
+            store._scores[self.image] = _score_table(done.per_pore, config.detection)
+            rejected = _rejected_dict(done.rejected)
+            automatic = _Labels(done.labels, done.rejected_labels, rejected, dict(rejected),
+                                frame=frame_from_columns(done.row), pixel_size_um=_number(done.row["pixel_size_um"]))
+            store._automatic[self.image] = (writer.encode_tif(done.labels), writer.encode_tif(done.rejected_labels),
+                                            automatic.copy(arrays=False))
+            store._earlier[self.image] = []             # all of them can be undone again
+            self.current = automatic
+            kept = [c for c in corrections if _apply(automatic, c, self.roi)]
+            store._lists[self.image] = kept
+            store._image_names.pop(self.image, None)
+            folder, roi = self.folder, self.roi
+
+            def replace_files():                        # as a new run: nothing of the old result stays
+                writer.remove_program_files(folder)
+                folder.mkdir(exist_ok=True)
+                writer.write_roi_mask(folder, roi)
+            store._submit(replace_files)
+            return replace(self._finish(), roi=roi, dropped=len(corrections) - len(kept))
+
+    def _recording(self) -> io.Recording:
+        path, views = self.info.path, self.store.config.input.views
+        if views is None:
+            return io.Recording(self.recording_name, self.key, path, path)
+        found, _ignored = io.find_recordings(path.parent, self.store.config.input.extensions, views)
+        return next(r for r in found if r.key == self.key)
+
+    def _sample_view(self) -> np.ndarray:
+        if self.sample_view is None:
+            path = self._recording().sample
+            if path is None:
+                raise ValueError(f"sample view of {self.recording_name} not found")
+            self.sample_view = self.original if path == self.info.path else io.load_image(path, self.info.image_id)[1]
+        return self.sample_view
+
     def undo(self) -> State:
         corrections = self.store._lists.get(self.image, [])
         return self._rebuild(corrections[:-1]) if corrections else self._unchanged()
@@ -301,7 +414,7 @@ class Session:
     def _unchanged(self) -> State:
         if self.state is None:
             self.state = self._snapshot(self.row, writer.read_table(self.folder / writer.PORES_JSON))
-        return replace(self.state, hit=False)
+        return replace(self.state, hit=False, dropped=0)
 
     def _finish(self) -> State:
         """Evaluate again (on a copy, so the viewer and the background writer never see later
@@ -409,6 +522,32 @@ class Session:
         added, removed = _marks(state)
         return State(state.labels, state.rejected_labels, _rejected_table(state.rejected), per_pore, row,
                      frozenset(added), frozenset(removed), len(self.store._lists.get(self.image, [])), True)
+
+
+def _roi_setting(config: Config) -> RoiSetting | None:
+    entry = config.sample.roi
+    cls = registry.method_class("sample.roi", entry.name)
+    if cls is None or cls.live_param is None or cls.live_param[0] not in entry:
+        return None
+    param, low, high = cls.live_param
+    return RoiSetting(cls.name, param, cls.params[param], low, high, getattr(entry, param))
+
+
+def _with_roi_value(config: Config, setting: RoiSetting, key: str, value: float) -> Config:
+    """Copy of the config with this value for one image (sample.roi.per_image; the value of the run
+    needs no entry)."""
+    data = config.to_dict()
+    roi = data["sample"]["roi"]
+    per_image = roi.pop("per_image", None) or {}
+    values = per_image.pop(key, {})
+    values.pop(setting.param, None)
+    if value != setting.default:
+        values[setting.param] = value
+    if values:
+        per_image[key] = values
+    if per_image:
+        roi["per_image"] = per_image
+    return Config(data)
 
 
 def _score_table(per_pore: pd.DataFrame, detection: Config) -> pd.DataFrame | None:
